@@ -1,6 +1,7 @@
 /**
- * Scan wajah opsi 2 — model yang sama dengan FacePay (face-api).
- * Tidak memproses foto. Memakai deskriptor yang sudah tersimpan, lalu menampilkan daftar wajah mirip.
+ * Scan wajah opsi 2.
+ * Vektor referensi dibaca dari database. Foto siswa tidak diunduh dan tidak diproses.
+ * Kamera hanya mengubah satu frame menjadi vektor, lalu dibandingkan dengan data itu.
  */
 (function () {
   "use strict";
@@ -23,6 +24,11 @@
   var pending = null;
   var listLocked = false;
   var missStreak = 0;
+  var humanFrame = null;
+  var humanReady = null;
+  var humanQueue = Object.create(null);
+  var humanSeq = 0;
+  var snapCanvas = null;
 
   function $(id) {
     return document.getElementById(id);
@@ -30,10 +36,6 @@
 
   function cfg() {
     return window.TAP_BELANJA_FACE || {};
-  }
-
-  function faceApi() {
-    return window.CashlessTapBelanjaFace;
   }
 
   function escapeHtml(s) {
@@ -81,18 +83,138 @@
     });
   }
 
-  function distanceToPercent(distance) {
-    var percent = Math.round((1 - Number(distance)) * 100);
+  function similarityPercent(a, b) {
+    var n = a.length < b.length ? a.length : b.length;
+    if (n < 32) return 0;
+    var dot = 0;
+    var na = 0;
+    var nb = 0;
+    for (var i = 0; i < n; i++) {
+      var x = a[i];
+      var y = b[i];
+      dot += x * y;
+      na += x * x;
+      nb += y * y;
+    }
+    if (na <= 0 || nb <= 0) return 0;
+    var percent = Math.round((dot / Math.sqrt(na * nb)) * 100);
     if (percent < 0) percent = 0;
     if (percent > 99) percent = 99;
     return percent;
   }
 
-  function useSharedRefs(list) {
-    var live = faceApi() && faceApi().getRefs ? faceApi().getRefs() : [];
-    refs = (list && list.length ? list : live) || [];
-    modelsReady = refs.length > 0 && typeof faceapi !== "undefined";
-    return refs.length;
+  function loadEmbeddings() {
+    var url = cfg().embeddingsUrl || "";
+    if (!url) return Promise.reject(new Error("Alamat data wajah belum ada"));
+    return fetch(url, {
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" },
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var body = null;
+        try {
+          body = JSON.parse(text);
+        } catch (e) {
+          throw new Error("Database tidak mengembalikan data wajah");
+        }
+        if (!res.ok || !body || body.ok === false) {
+          throw new Error((body && (body.error || body.message)) || "Gagal membaca database");
+        }
+        refs = (body.data || [])
+          .map(function (row) {
+            if (!row || !row.embedding || row.embedding.length < 32) return null;
+            return {
+              siswa: {
+                id: String(row.id || ""),
+                nis: String(row.nis || ""),
+                nama: String(row.nama || ""),
+              },
+              descriptor: new Float32Array(row.embedding),
+            };
+          })
+          .filter(Boolean);
+        modelsReady = refs.length > 0;
+        return refs.length;
+      });
+    });
+  }
+
+  function ensureHuman() {
+    if (humanFrame) return Promise.resolve(humanFrame);
+    if (humanReady) return humanReady;
+    var c = cfg();
+    if (!c.humanFrameUrl) return Promise.reject(new Error("Model pembanding kamera belum ada"));
+    humanReady = new Promise(function (resolve, reject) {
+      var frame = document.createElement("iframe");
+      frame.setAttribute("aria-hidden", "true");
+      frame.style.cssText =
+        "position:fixed;left:-9999px;top:0;width:320px;height:240px;border:0;opacity:0;pointer-events:none;";
+      var sep = String(c.humanFrameUrl).indexOf("?") >= 0 ? "&" : "?";
+      frame.src =
+        c.humanFrameUrl +
+        sep +
+        "script=" +
+        encodeURIComponent(c.humanUrl || "") +
+        "&model=" +
+        encodeURIComponent(c.humanModelUrl || "");
+      function onMsg(event) {
+        if (event.origin !== location.origin || !event.data) return;
+        if (event.source !== frame.contentWindow) return;
+        if (event.data.type === "human-ready") {
+          humanFrame = frame;
+          resolve(frame);
+          return;
+        }
+        if (event.data.type === "human-fail") {
+          humanReady = null;
+          if (frame.parentNode) frame.parentNode.removeChild(frame);
+          reject(new Error(event.data.error || "Model kamera gagal dimuat"));
+          return;
+        }
+        if (event.data.type !== "human-result") return;
+        var job = humanQueue[event.data.id];
+        if (!job) return;
+        delete humanQueue[event.data.id];
+        if (event.data.error || !event.data.embedding) job.resolve(null);
+        else job.resolve(event.data.embedding);
+      }
+      window.addEventListener("message", onMsg);
+      frame.addEventListener("error", function () {
+        humanReady = null;
+        reject(new Error("Bingkai model kamera gagal dibuka"));
+      });
+      document.body.appendChild(frame);
+    });
+    return humanReady;
+  }
+
+  function embedCamera(vid) {
+    return ensureHuman().then(function (frame) {
+      var vw = vid.videoWidth || 0;
+      var vh = vid.videoHeight || 0;
+      if (!vw || !vh) return null;
+      var maxW = 480;
+      var scale = vw > maxW ? maxW / vw : 1;
+      var w = Math.max(1, Math.round(vw * scale));
+      var h = Math.max(1, Math.round(vh * scale));
+      if (!snapCanvas) snapCanvas = document.createElement("canvas");
+      if (snapCanvas.width !== w) snapCanvas.width = w;
+      if (snapCanvas.height !== h) snapCanvas.height = h;
+      snapCanvas.getContext("2d").drawImage(vid, 0, 0, w, h);
+      var id = ++humanSeq;
+      return new Promise(function (resolve) {
+        humanQueue[id] = { resolve: resolve };
+        frame.contentWindow.postMessage(
+          { type: "human-detect", id: id, image: snapCanvas.toDataURL("image/jpeg", 0.72) },
+          location.origin
+        );
+        window.setTimeout(function () {
+          if (!humanQueue[id]) return;
+          delete humanQueue[id];
+          resolve(null);
+        }, 8000);
+      });
+    });
   }
 
   function studentKey(siswa) {
@@ -113,7 +235,7 @@
       var siswa = refs[i].siswa || {};
       var key = studentKey(siswa);
       if (!key) continue;
-      var percent = distanceToPercent(faceapi.euclideanDistance(descriptor, refs[i].descriptor));
+      var percent = similarityPercent(descriptor, refs[i].descriptor);
       if (percent < MIN_PERCENT) continue;
       if (!best[key] || percent > best[key].percent) {
         best[key] = { siswa: siswa, percent: percent, key: key };
@@ -209,17 +331,14 @@
   }
 
   function runDetect() {
-    if (!stream || busyDetect || !refs.length || payOpen || typeof faceapi === "undefined") return;
+    if (!stream || busyDetect || !refs.length || payOpen || !humanFrame) return;
     var vid = $("opsi2-video");
     if (!vid || vid.readyState < 2) return;
     busyDetect = true;
-    faceapi
-      .detectSingleFace(vid, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.45 }))
-      .withFaceLandmarks()
-      .withFaceDescriptor()
-      .then(function (res) {
+    embedCamera(vid)
+      .then(function (embedding) {
         busyDetect = false;
-        if (!res || !res.descriptor) {
+        if (!embedding || embedding.length < 32) {
           if (!listLocked) return;
           missStreak++;
           if (missStreak >= HOLD_MISSES) {
@@ -230,7 +349,7 @@
         }
         missStreak = 0;
         if (listLocked) return;
-        var items = rank(res.descriptor);
+        var items = rank(embedding);
         if (!items.length) return;
         listLocked = true;
         renderList(items);
@@ -385,23 +504,20 @@
   }
 
   function prepare() {
-    var api = faceApi();
-    if (!api || !api.ensureModels || !api.readCachedRefs) {
-      return Promise.reject(new Error("Model wajah belum dimuat"));
-    }
-    setStatus("<strong>Menyiapkan scan…</strong> Foto tidak diproses ulang.", "");
-    return api.ensureModels().then(function () {
-      return api.readCachedRefs();
-    }).then(function (cached) {
-      var count = useSharedRefs(cached);
+    setStatus("<strong>Mengambil vektor wajah dari database…</strong>", "");
+    return Promise.all([loadEmbeddings(), ensureHuman()]).then(function (result) {
+      var count = result[0];
       if (!count) {
         setStatus(
-          "<strong>Data wajah belum ada di browser.</strong> Buka tab Wajah (FacePay) sampai referensi siap, lalu kembali ke sini. Tab ini tidak memproses foto.",
+          "<strong>Database belum punya vektor wajah.</strong> Foto tidak diproses di tab ini.",
           "warn"
         );
         return 0;
       }
-      setStatus("<strong>Siap.</strong> " + count + " wajah dari data yang sudah ada. Kamera langsung memindai.", "ok");
+      setStatus(
+        "<strong>Siap.</strong> " + count + " vektor dari database. Kamera langsung memindai.",
+        "ok"
+      );
       return count;
     });
   }

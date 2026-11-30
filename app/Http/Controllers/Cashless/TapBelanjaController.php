@@ -98,10 +98,19 @@ class TapBelanjaController extends Controller
             ], 502);
         }
 
-        return response()->json([
-            'ok' => true,
-            'data' => $faceRepo->listEmbeddings(),
-        ]);
+        try {
+            return response()->json([
+                'ok' => true,
+                'data' => $faceRepo->listEmbeddings(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('faceEmbeddings failed', ['message' => $e->getMessage()]);
+
+            return response()->json([
+                'ok' => false,
+                'error' => 'Gagal membaca vektor wajah dari database.',
+            ], 500);
+        }
     }
 
     public function getSaldoByNis(Request $request): JsonResponse

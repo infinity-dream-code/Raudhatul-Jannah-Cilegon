@@ -132,7 +132,7 @@
             };
         </script>
         <script src="{{ asset('js/cashless/tap-belanja-face.js') }}?v=20261130h"></script>
-        <script src="{{ asset('js/cashless/tap-belanja-face-opsi2.js') }}?v=20261130f"></script>
+        <script src="{{ asset('js/cashless/tap-belanja-face-opsi2.js') }}?v=20261130i"></script>
         <script defer>
             document.addEventListener('DOMContentLoaded', function () {
                 var faceTab = document.getElementById('tab-face-btn');
