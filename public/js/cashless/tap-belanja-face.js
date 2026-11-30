@@ -243,32 +243,76 @@
     return s;
   }
 
-  function loadReferensiSiswa() {
-    var url = cashlessFaceCfg().referencesUrl || "";
-    return fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } })
-      .then(function (res) {
-        return res.text().then(function (text) {
-          var parsed = null;
-          try {
-            parsed = text ? JSON.parse(text) : null;
-          } catch (e) {
-            throw new Error("Respons foto referensi tidak valid");
-          }
-          if (!res.ok || (parsed && parsed.ok === false)) {
-            throw new Error((parsed && parsed.error) || "HTTP " + res.status);
-          }
-          return (parsed && parsed.data) || [];
-        });
-      })
-      .then(function (rows) {
-        return (rows || [])
-          .map(function (s) {
-            return Object.assign({}, s, { fotoWajah: normalizeFotoSrc(s.fotoWajah) });
-          })
-          .filter(function (s) {
-            return s.aktif !== false && s.fotoWajah && s.fotoWajah.length > 80;
-          });
+  function fetchReferensiPage(baseUrl, page, perPage) {
+    var sep = baseUrl.indexOf("?") >= 0 ? "&" : "?";
+    var url = baseUrl + sep + "page=" + page + "&per_page=" + perPage;
+    return fetch(url, {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var trimmed = String(text || "").trim();
+        if (!trimmed) {
+          throw new Error("Respons foto referensi kosong (HTTP " + res.status + ")");
+        }
+        if (trimmed.charAt(0) === "<") {
+          throw new Error(
+            res.status === 401 || res.status === 419
+              ? "Sesi login habis. Muat ulang halaman lalu login lagi."
+              : "Server mengembalikan HTML, bukan JSON (HTTP " + res.status + "). Coba lagi."
+          );
+        }
+        var parsed = null;
+        try {
+          parsed = JSON.parse(trimmed);
+        } catch (e) {
+          throw new Error(
+            "Respons foto referensi tidak valid / kepotong (HTTP " +
+              res.status +
+              ", " +
+              trimmed.length +
+              " byte). Coba muat ulang."
+          );
+        }
+        if (!res.ok || (parsed && parsed.ok === false)) {
+          throw new Error((parsed && parsed.error) || "HTTP " + res.status);
+        }
+        return parsed;
       });
+    });
+  }
+
+  function loadReferensiSiswa() {
+    var baseUrl = cashlessFaceCfg().referencesUrl || "";
+    var perPage = 20;
+    var all = [];
+
+    function next(page) {
+      setStatus(
+        "<strong>Memuat foto referensi…</strong> halaman " + page,
+        ""
+      );
+      return fetchReferensiPage(baseUrl, page, perPage).then(function (parsed) {
+        var rows = (parsed && parsed.data) || [];
+        all = all.concat(rows);
+        var meta = (parsed && parsed.meta) || {};
+        var lastPage = Number(meta.last_page) || 1;
+        if (page < lastPage) {
+          return next(page + 1);
+        }
+        return all;
+      });
+    }
+
+    return next(1).then(function (rows) {
+      return (rows || [])
+        .map(function (s) {
+          return Object.assign({}, s, { fotoWajah: normalizeFotoSrc(s.fotoWajah) });
+        })
+        .filter(function (s) {
+          return s.aktif !== false && s.fotoWajah && s.fotoWajah.length > 80;
+        });
+    });
   }
 
   var CACHE_DB = "cashless_face_refs_v1";

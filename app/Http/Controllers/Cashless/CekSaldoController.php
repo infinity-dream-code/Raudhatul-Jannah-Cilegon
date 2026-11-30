@@ -35,7 +35,7 @@ class CekSaldoController extends Controller
         ]);
     }
 
-    public function faceReferences(FaceStudentRepository $faceRepo): JsonResponse
+    public function faceReferences(Request $request, FaceStudentRepository $faceRepo): JsonResponse
     {
         if ($this->isSiswa()) {
             return response()->json(['ok' => false, 'error' => 'Akses ditolak untuk role ini.'], 403);
@@ -48,10 +48,32 @@ class CekSaldoController extends Controller
             ], 502);
         }
 
-        return response()->json([
-            'ok' => true,
-            'data' => $faceRepo->listWithFoto(),
-        ]);
+        $page = max(1, (int) $request->query('page', 1));
+        $perPage = max(5, min(50, (int) $request->query('per_page', 20)));
+
+        try {
+            @ini_set('memory_limit', '512M');
+            $total = $faceRepo->countWithFoto();
+            $data = $faceRepo->listWithFoto($page, $perPage);
+
+            return response()->json([
+                'ok' => true,
+                'data' => $data,
+                'meta' => [
+                    'page' => $page,
+                    'per_page' => $perPage,
+                    'total' => $total,
+                    'last_page' => max(1, (int) ceil($total / $perPage)),
+                ],
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('cekSaldo faceReferences failed', ['message' => $e->getMessage()]);
+
+            return response()->json([
+                'ok' => false,
+                'error' => 'Gagal memuat foto referensi dari server.',
+            ], 500);
+        }
     }
 
     public function getDataByNis(Request $request): JsonResponse

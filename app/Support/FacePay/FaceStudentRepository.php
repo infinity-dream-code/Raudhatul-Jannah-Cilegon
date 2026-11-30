@@ -16,19 +16,24 @@ class FaceStudentRepository
     /**
      * @return list<array<string, mixed>>
      */
-    public function listWithFoto(): array
+    public function listWithFoto(?int $page = null, int $perPage = 25): array
     {
-        $rows = DB::connection($this->connectionName())
+        $query = DB::connection($this->connectionName())
             ->table('siswa')
             ->where('aktif', 1)
             ->whereNotNull('foto_wajah')
             ->whereRaw('CHAR_LENGTH(foto_wajah) > 30')
             ->orderBy('nama')
             ->orderBy('nis')
-            ->get(['id', 'nis', 'nisn', 'nama', 'kelas_id', 'jenis_kelamin', 'aktif', 'foto_wajah']);
+            ->select(['id', 'nis', 'nisn', 'nama', 'kelas_id', 'jenis_kelamin', 'aktif', 'foto_wajah']);
+
+        if ($page !== null) {
+            $perPage = max(5, min(50, $perPage));
+            $query->forPage(max(1, $page), $perPage);
+        }
 
         $out = [];
-        foreach ($rows as $row) {
+        foreach ($query->get() as $row) {
             $out[] = [
                 'id' => (string) ($row->id ?? ''),
                 'nis' => (string) ($row->nis ?? ''),
@@ -43,6 +48,16 @@ class FaceStudentRepository
         }
 
         return $out;
+    }
+
+    public function countWithFoto(): int
+    {
+        return (int) DB::connection($this->connectionName())
+            ->table('siswa')
+            ->where('aktif', 1)
+            ->whereNotNull('foto_wajah')
+            ->whereRaw('CHAR_LENGTH(foto_wajah) > 30')
+            ->count();
     }
 
     public function ping(): bool
