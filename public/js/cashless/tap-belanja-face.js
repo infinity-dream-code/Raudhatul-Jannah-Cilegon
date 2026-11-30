@@ -24,6 +24,10 @@
   var modalOpen = false;
   var payInFlight = false;
   var pendingPay = null; // { siswa, nokartu, nama, saldo, nominal }
+  var uiBound = false;
+  var initPromise = null;
+  var buildRefsPromise = null;
+  var buildRefsToken = 0;
 
   function $(id) {
     return document.getElementById(id);
@@ -457,77 +461,112 @@
   }
 
   function buildRefs(forceReload) {
-    refs = [];
-    setStatus("<strong>Memuat foto referensi…</strong>", "");
-    return loadReferensiSiswa().then(function (list) {
-      if (!list.length) {
-        setStatus(
-          "<strong>Belum ada foto referensi.</strong> Rekam wajah siswa di panel Admin terlebih dahulu.",
-          "warn"
-        );
-        return 0;
-      }
+    // Kalau sudah jalan, jangan mulai lagi (ini penyebab "300 wajah").
+    if (buildRefsPromise) {
+      if (!forceReload) return buildRefsPromise;
+      buildRefsToken++; // batalkan tulis hasil proses yang sedang jalan
+      return buildRefsPromise.then(function () {
+        return buildRefs(true);
+      });
+    }
 
-      var signature = listSignature(list);
+    var token = ++buildRefsToken;
+    var localRefs = [];
 
-      var cachePromise = forceReload
-        ? idbDel(CACHE_KEY).then(function () {
-            return null;
-          })
-        : loadRefsCache(signature);
-
-      return cachePromise.then(function (cached) {
-        if (cached && cached.length) {
-          refs = cached;
+    var running = (function () {
+      setStatus("<strong>Memuat foto referensi…</strong>", "");
+      return loadReferensiSiswa().then(function (list) {
+        if (token !== buildRefsToken) return 0;
+        if (!list.length) {
+          refs = [];
           setStatus(
-            "<strong>Referensi siap:</strong> " +
-              cached.length +
-              " wajah (dari cache).",
-            "ok"
+            "<strong>Belum ada foto referensi.</strong> Rekam wajah siswa di panel Admin terlebih dahulu.",
+            "warn"
           );
-          return cached.length;
+          return 0;
         }
 
-        setStatus("<strong>Memproses " + list.length + " foto…</strong>", "");
-        var ok = 0;
-        var fail = 0;
-        var chain = Promise.resolve();
-        list.forEach(function (siswa) {
-          chain = chain.then(function () {
-            return faceapi
-              .fetchImage(siswa.fotoWajah)
-              .then(function (img) {
-                return faceapi
-                  .detectSingleFace(img, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.4 }))
-                  .withFaceLandmarks()
-                  .withFaceDescriptor();
-              })
-              .then(function (det) {
-                if (det && det.descriptor) {
-                  refs.push({ siswa: slimSiswa(siswa), descriptor: det.descriptor });
-                  ok++;
-                } else {
+        var signature = listSignature(list);
+
+        var cachePromise = forceReload
+          ? idbDel(CACHE_KEY).then(function () {
+              return null;
+            })
+          : loadRefsCache(signature);
+
+        return cachePromise.then(function (cached) {
+          if (token !== buildRefsToken) return 0;
+          if (cached && cached.length) {
+            refs = cached;
+            setStatus(
+              "<strong>Referensi siap:</strong> " +
+                cached.length +
+                " wajah (dari cache).",
+              "ok"
+            );
+            return cached.length;
+          }
+
+          setStatus("<strong>Memproses " + list.length + " foto…</strong>", "");
+          var ok = 0;
+          var fail = 0;
+          var chain = Promise.resolve();
+          list.forEach(function (siswa, idx) {
+            chain = chain.then(function () {
+              if (token !== buildRefsToken) return;
+              if (idx % 10 === 0 || idx === list.length - 1) {
+                setStatus(
+                  "<strong>Memproses foto…</strong> " + (idx + 1) + " / " + list.length,
+                  ""
+                );
+              }
+              return faceapi
+                .fetchImage(siswa.fotoWajah)
+                .then(function (img) {
+                  return faceapi
+                    .detectSingleFace(img, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.4 }))
+                    .withFaceLandmarks()
+                    .withFaceDescriptor();
+                })
+                .then(function (det) {
+                  if (token !== buildRefsToken) return;
+                  if (det && det.descriptor) {
+                    localRefs.push({ siswa: slimSiswa(siswa), descriptor: det.descriptor });
+                    ok++;
+                  } else {
+                    fail++;
+                  }
+                })
+                .catch(function () {
                   fail++;
-                }
-              })
-              .catch(function () {
-                fail++;
+                });
+            });
+          });
+          return chain.then(function () {
+            if (token !== buildRefsToken) return 0;
+            refs = localRefs;
+            var parts = ["<strong>Referensi siap:</strong> " + ok + " wajah."];
+            if (fail) parts.push(" " + fail + " foto gagal dibaca.");
+            setStatus(parts.join(""), ok ? "ok" : "warn");
+            if (ok) {
+              return saveRefsCache(signature, refs).then(function () {
+                return ok;
               });
+            }
+            return ok;
           });
         });
-        return chain.then(function () {
-          var parts = ["<strong>Referensi siap:</strong> " + ok + " wajah."];
-          if (fail) parts.push(" " + fail + " foto gagal dibaca.");
-          setStatus(parts.join(""), ok ? "ok" : "warn");
-          if (ok) {
-            return saveRefsCache(signature, refs).then(function () {
-              return ok;
-            });
-          }
-          return ok;
-        });
       });
+    })();
+
+    buildRefsPromise = running;
+    running.finally(function () {
+      if (buildRefsPromise === running) {
+        buildRefsPromise = null;
+      }
     });
+
+    return running;
   }
 
   function loadModels() {
@@ -992,6 +1031,9 @@
   }
 
   function bindUi() {
+    if (uiBound) return;
+    uiBound = true;
+
     var lastNominal = 1000;
     try {
       var saved = Number(sessionStorage.getItem("kantin_last_nominal"));
@@ -1080,12 +1122,13 @@
   }
 
   function init() {
+    if (initPromise) return initPromise;
     if (!cashlessFaceCfg().referencesUrl) {
       setStatus("<strong>FacePay belum dikonfigurasi.</strong>", "warn");
-      return;
+      return Promise.reject(new Error("not configured"));
     }
     bindUi();
-    loadModels()
+    initPromise = loadModels()
       .then(function () {
         return buildRefs().catch(function (err) {
           console.error("FacePay references failed", err);
@@ -1096,9 +1139,12 @@
           );
         });
       })
-      .catch(function () {
+      .catch(function (err) {
         // Pesan sudah di-set di loadModels().
+        initPromise = null;
+        throw err;
       });
+    return initPromise;
   }
 
   window.CashlessTapBelanjaFace = {
@@ -1118,9 +1164,13 @@
     stopCamera: stopCamera,
   };
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
+  // Auto-init untuk halaman yang memang butuh (Cek Saldo).
+  // Tap Belanja memanggil init() sendiri saat tab Wajah dibuka.
+  if (!document.getElementById("tab-face-btn")) {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", init);
+    } else {
+      init();
+    }
   }
 })();
