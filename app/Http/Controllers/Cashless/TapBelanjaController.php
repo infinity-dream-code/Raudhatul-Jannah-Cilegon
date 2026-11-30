@@ -113,6 +113,102 @@ class TapBelanjaController extends Controller
         }
     }
 
+    public function faceMatch(Request $request, FaceStudentRepository $faceRepo): JsonResponse
+    {
+        $faceStatus = $faceRepo->pingStatus();
+        if (!$faceStatus['ok']) {
+            return response()->json([
+                'ok' => false,
+                'error' => 'Layanan FacePay sementara tidak tersedia. Hubungi admin ICT.',
+            ], 502);
+        }
+
+        $descriptor = $request->input('descriptor');
+        if (!is_array($descriptor) || count($descriptor) !== 128) {
+            return response()->json([
+                'ok' => false,
+                'error' => 'Descriptor wajah tidak valid.',
+            ], 422);
+        }
+
+        try {
+            $result = $faceRepo->matchFaceApi($descriptor);
+
+            return response()->json([
+                'ok' => true,
+                'data' => $result['matches'],
+                'ready' => $result['ready'],
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('faceMatch failed', ['message' => $e->getMessage()]);
+
+            return response()->json([
+                'ok' => false,
+                'error' => 'Gagal membandingkan wajah ke database.',
+            ], 500);
+        }
+    }
+
+    public function faceDescriptorStatus(FaceStudentRepository $faceRepo): JsonResponse
+    {
+        $faceStatus = $faceRepo->pingStatus();
+        if (!$faceStatus['ok']) {
+            return response()->json([
+                'ok' => false,
+                'error' => 'Layanan FacePay sementara tidak tersedia. Hubungi admin ICT.',
+            ], 502);
+        }
+
+        try {
+            return response()->json([
+                'ok' => true,
+                'ready' => $faceRepo->faceApiReadyCount(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('faceDescriptorStatus failed', ['message' => $e->getMessage()]);
+
+            return response()->json([
+                'ok' => false,
+                'error' => 'Gagal membaca data foto_wajah dari database.',
+            ], 500);
+        }
+    }
+
+    public function saveFaceDescriptors(Request $request, FaceStudentRepository $faceRepo): JsonResponse
+    {
+        $faceStatus = $faceRepo->pingStatus();
+        if (!$faceStatus['ok']) {
+            return response()->json([
+                'ok' => false,
+                'error' => 'Layanan FacePay sementara tidak tersedia. Hubungi admin ICT.',
+            ], 502);
+        }
+
+        $items = $request->input('items');
+        if (!is_array($items)) {
+            return response()->json([
+                'ok' => false,
+                'error' => 'Data descriptor tidak valid.',
+            ], 422);
+        }
+
+        try {
+            $saved = $faceRepo->saveFaceApiDescriptors(array_slice($items, 0, 40));
+
+            return response()->json([
+                'ok' => true,
+                'saved' => $saved,
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('saveFaceDescriptors failed', ['message' => $e->getMessage()]);
+
+            return response()->json([
+                'ok' => false,
+                'error' => 'Gagal menyimpan descriptor foto_wajah.',
+            ], 500);
+        }
+    }
+
     public function getSaldoByNis(Request $request): JsonResponse
     {
         $validator = Validator::make(

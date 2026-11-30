@@ -122,6 +122,8 @@
             window.TAP_BELANJA_FACE = {
                 referencesUrl: @json(route('cashless.admin.tap-belanja.face-references')),
                 embeddingsUrl: @json(route('cashless.admin.tap-belanja.face-embeddings')),
+                matchUrl: @json(route('cashless.admin.tap-belanja.face-match')),
+                descriptorsUrl: @json(route('cashless.admin.tap-belanja.face-descriptors')),
                 saldoUrl: @json(route('cashless.admin.tap-belanja.get-saldo-nis')),
                 paymentUrl: @json(route('cashless.admin.tap-belanja.payment-nis')),
                 csrf: @json(csrf_token()),
@@ -131,8 +133,8 @@
                 humanFrameUrl: @json(asset('js/cashless/human-frame.html')),
             };
         </script>
-        <script src="{{ asset('js/cashless/tap-belanja-face.js') }}?v=20261130h"></script>
-        <script src="{{ asset('js/cashless/tap-belanja-face-opsi2.js') }}?v=20261130i"></script>
+        <script src="{{ asset('js/cashless/tap-belanja-face.js') }}?v=20261130q"></script>
+        <script src="{{ asset('js/cashless/tap-belanja-face-opsi2.js') }}?v=20261130s"></script>
         <script defer>
             document.addEventListener('DOMContentLoaded', function () {
                 var faceTab = document.getElementById('tab-face-btn');

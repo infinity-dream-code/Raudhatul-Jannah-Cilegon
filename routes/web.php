@@ -323,6 +323,9 @@ Route::prefix('cashless')->name('cashless.')->group(function () {
                 Route::get('/', [\App\Http\Controllers\Cashless\TapBelanjaController::class, 'index'])->name('index');
                 Route::get('/face-references', [\App\Http\Controllers\Cashless\TapBelanjaController::class, 'faceReferences'])->name('face-references');
                 Route::get('/face-embeddings', [\App\Http\Controllers\Cashless\TapBelanjaController::class, 'faceEmbeddings'])->name('face-embeddings');
+                Route::post('/face-match', [\App\Http\Controllers\Cashless\TapBelanjaController::class, 'faceMatch'])->name('face-match');
+                Route::get('/face-descriptors', [\App\Http\Controllers\Cashless\TapBelanjaController::class, 'faceDescriptorStatus'])->name('face-descriptors.status');
+                Route::post('/face-descriptors', [\App\Http\Controllers\Cashless\TapBelanjaController::class, 'saveFaceDescriptors'])->name('face-descriptors');
                 Route::post('/get-saldo', [\App\Http\Controllers\Cashless\TapBelanjaController::class, 'getSaldo'])->name('get-saldo');
                 Route::post('/get-saldo-nis', [\App\Http\Controllers\Cashless\TapBelanjaController::class, 'getSaldoByNis'])->name('get-saldo-nis');
                 Route::post('/payment', [\App\Http\Controllers\Cashless\TapBelanjaController::class, 'payment'])->name('payment');

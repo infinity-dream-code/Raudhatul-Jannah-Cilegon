@@ -1,21 +1,21 @@
 /**
  * Scan wajah opsi 2.
- * Vektor referensi dibaca dari database. Foto siswa tidak diunduh dan tidak diproses.
- * Kamera hanya mengubah satu frame menjadi vektor, lalu dibandingkan dengan data itu.
+ * Data pembanding sudah tersimpan di database. Foto siswa tidak diunduh.
+ * Kamera hanya mengubah beberapa frame menjadi angka, lalu dibandingkan ke data itu.
  */
 (function () {
   "use strict";
 
-  var MIN_PERCENT = 45;
   var MAX_LIST = 4;
-  var DETECT_MS = 500;
+  var DETECT_GAP_MS = 40;
+  var CONFIRM_FRAMES = 3;
+  var MIN_PERCENT = 50;
   var HOLD_MISSES = 4;
   var NOMINAL_MIN = 100;
 
   var modelsReady = false;
   var started = false;
   var bound = false;
-  var refs = [];
   var stream = null;
   var detectTimer = null;
   var busyDetect = false;
@@ -24,11 +24,18 @@
   var pending = null;
   var listLocked = false;
   var missStreak = 0;
+  var detectLoopOn = false;
+  var snapCanvas = null;
+  var liveOptions = null;
+  var dbRefs = [];
+  var compareMode = "pending";
   var humanFrame = null;
   var humanReady = null;
   var humanQueue = Object.create(null);
   var humanSeq = 0;
-  var snapCanvas = null;
+  var streakKey = "";
+  var streakHits = 0;
+  var streakScore = null;
 
   function $(id) {
     return document.getElementById(id);
@@ -83,24 +90,118 @@
     });
   }
 
-  function similarityPercent(a, b) {
+  function facePay() {
+    return window.CashlessTapBelanjaFace;
+  }
+
+  function ensureModels() {
+    if (modelsReady) return Promise.resolve();
+    if (modelsJob) return modelsJob;
+    var api = facePay();
+    if (!api || !api.ensureModels) {
+      return Promise.reject(new Error("Model wajah belum dimuat"));
+    }
+    modelsJob = api.ensureModels().then(function () {
+      modelsReady = true;
+    }).catch(function (err) {
+      modelsJob = null;
+      throw err;
+    });
+    return modelsJob;
+  }
+
+  function adoptLocal(list) {
+    localRefs = list || [];
+    compareMode = localRefs.length ? "local" : compareMode;
+    return localRefs.length;
+  }
+
+  function rankLocal(descriptor) {
+    var best = Object.create(null);
+    for (var i = 0; i < localRefs.length; i++) {
+      var siswa = localRefs[i].siswa || {};
+      var nis = String(siswa.nis || "").replace(/\D/g, "");
+      var key = nis ? "nis:" + nis : siswa.id ? "id:" + siswa.id : "";
+      if (!key || !localRefs[i].descriptor) continue;
+      var percent = Math.round((1 - faceapi.euclideanDistance(descriptor, localRefs[i].descriptor)) * 100);
+      if (percent < 0) percent = 0;
+      if (percent > 99) percent = 99;
+      if (!best[key] || percent > best[key].percent) {
+        best[key] = { siswa: siswa, percent: percent };
+      }
+    }
+    var scored = [];
+    for (var name in best) {
+      if (Object.prototype.hasOwnProperty.call(best, name)) scored.push(best[name]);
+    }
+    scored.sort(function (a, b) {
+      return b.percent - a.percent;
+    });
+    var items = [];
+    for (var n = 0; n < scored.length && items.length < MAX_LIST; n++) {
+      if (scored[n].percent >= 25) items.push(scored[n]);
+    }
+    return { items: items, best: scored.length ? scored[0].percent : 0 };
+  }
+
+  function paintStatus() {
+    if (payOpen || listLocked) return;
+    if (compareMode !== "human") {
+      setStatus("<strong>Kamera aktif.</strong> Membaca data wajah dari database.", "");
+      return;
+    }
+    setStatus(
+      "<strong>Kamera aktif.</strong> " + dbRefs.length + " wajah dari database siap dibandingkan.",
+      "ok"
+    );
+  }
+
+  function cosine(a, b) {
     var n = a.length < b.length ? a.length : b.length;
     if (n < 32) return 0;
     var dot = 0;
     var na = 0;
     var nb = 0;
     for (var i = 0; i < n; i++) {
-      var x = a[i];
-      var y = b[i];
+      var x = +a[i];
+      var y = +b[i];
       dot += x * y;
       na += x * x;
       nb += y * y;
     }
     if (na <= 0 || nb <= 0) return 0;
-    var percent = Math.round((dot / Math.sqrt(na * nb)) * 100);
+    return dot / Math.sqrt(na * nb);
+  }
+
+  function similarityPercent(a, b) {
+    var raw = cosine(a, b);
+    // Cosine Human untuk wajah orang berbeda biasanya menumpuk di 0,55–0,65.
+    // Kurva ini mengangkat yang benar-benar dekat dan menekan yang hanya agak mirip.
+    var score = 1 / (1 + Math.exp(-40 * (raw - 0.66)));
+    var percent = Math.round(score * 100);
     if (percent < 0) percent = 0;
     if (percent > 99) percent = 99;
     return percent;
+  }
+
+  function rankDb(embedding) {
+    var best = Object.create(null);
+    for (var i = 0; i < dbRefs.length; i++) {
+      var siswa = dbRefs[i].siswa || {};
+      var key = personKey(siswa);
+      if (!key) continue;
+      var percent = similarityPercent(embedding, dbRefs[i].descriptor);
+      if (percent < MIN_PERCENT) continue;
+      if (!best[key] || percent > best[key].percent) best[key] = { siswa: siswa, percent: percent };
+    }
+    var scored = [];
+    for (var name in best) {
+      if (Object.prototype.hasOwnProperty.call(best, name)) scored.push(best[name]);
+    }
+    scored.sort(function (a, b) {
+      return b.percent - a.percent;
+    });
+    return scored.slice(0, MAX_LIST);
   }
 
   function loadEmbeddings() {
@@ -109,57 +210,38 @@
     return fetch(url, {
       credentials: "same-origin",
       headers: { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" },
-    }).then(function (res) {
-      return res.text().then(function (text) {
-        var body = null;
-        try {
-          body = JSON.parse(text);
-        } catch (e) {
-          throw new Error("Database tidak mengembalikan data wajah");
-        }
-        if (!res.ok || !body || body.ok === false) {
-          throw new Error((body && (body.error || body.message)) || "Gagal membaca database");
-        }
-        refs = (body.data || [])
+    })
+      .then(function (res) {
+        return res.json();
+      })
+      .then(function (body) {
+        if (!body || body.ok === false) throw new Error((body && (body.error || body.message)) || "Gagal membaca database");
+        dbRefs = (body.data || [])
           .map(function (row) {
             if (!row || !row.embedding || row.embedding.length < 32) return null;
             return {
-              siswa: {
-                id: String(row.id || ""),
-                nis: String(row.nis || ""),
-                nama: String(row.nama || ""),
-              },
-              descriptor: new Float32Array(row.embedding),
+              siswa: { id: String(row.id || ""), nis: String(row.nis || ""), nama: String(row.nama || "") },
+              descriptor: row.embedding,
             };
           })
           .filter(Boolean);
-        modelsReady = refs.length > 0;
-        return refs.length;
+        return dbRefs.length;
       });
-    });
   }
 
   function ensureHuman() {
     if (humanFrame) return Promise.resolve(humanFrame);
     if (humanReady) return humanReady;
     var c = cfg();
-    if (!c.humanFrameUrl) return Promise.reject(new Error("Model pembanding kamera belum ada"));
+    if (!c.humanFrameUrl) return Promise.reject(new Error("Model kamera belum ada"));
     humanReady = new Promise(function (resolve, reject) {
       var frame = document.createElement("iframe");
       frame.setAttribute("aria-hidden", "true");
-      frame.style.cssText =
-        "position:fixed;left:-9999px;top:0;width:320px;height:240px;border:0;opacity:0;pointer-events:none;";
+      frame.style.cssText = "position:fixed;left:-9999px;top:0;width:320px;height:240px;border:0;opacity:0;pointer-events:none;";
       var sep = String(c.humanFrameUrl).indexOf("?") >= 0 ? "&" : "?";
-      frame.src =
-        c.humanFrameUrl +
-        sep +
-        "script=" +
-        encodeURIComponent(c.humanUrl || "") +
-        "&model=" +
-        encodeURIComponent(c.humanModelUrl || "");
+      frame.src = c.humanFrameUrl + sep + "script=" + encodeURIComponent(c.humanUrl || "") + "&model=" + encodeURIComponent(c.humanModelUrl || "");
       function onMsg(event) {
-        if (event.origin !== location.origin || !event.data) return;
-        if (event.source !== frame.contentWindow) return;
+        if (event.origin !== location.origin || !event.data || event.source !== frame.contentWindow) return;
         if (event.data.type === "human-ready") {
           humanFrame = frame;
           resolve(frame);
@@ -175,86 +257,185 @@
         var job = humanQueue[event.data.id];
         if (!job) return;
         delete humanQueue[event.data.id];
-        if (event.data.error || !event.data.embedding) job.resolve(null);
-        else job.resolve(event.data.embedding);
+        job.resolve(event.data.error || !event.data.embedding ? null : event.data.embedding);
       }
       window.addEventListener("message", onMsg);
-      frame.addEventListener("error", function () {
-        humanReady = null;
-        reject(new Error("Bingkai model kamera gagal dibuka"));
-      });
       document.body.appendChild(frame);
     });
     return humanReady;
   }
 
   function embedCamera(vid) {
-    return ensureHuman().then(function (frame) {
-      var vw = vid.videoWidth || 0;
-      var vh = vid.videoHeight || 0;
-      if (!vw || !vh) return null;
-      var maxW = 480;
-      var scale = vw > maxW ? maxW / vw : 1;
-      var w = Math.max(1, Math.round(vw * scale));
-      var h = Math.max(1, Math.round(vh * scale));
-      if (!snapCanvas) snapCanvas = document.createElement("canvas");
-      if (snapCanvas.width !== w) snapCanvas.width = w;
-      if (snapCanvas.height !== h) snapCanvas.height = h;
-      snapCanvas.getContext("2d").drawImage(vid, 0, 0, w, h);
-      var id = ++humanSeq;
-      return new Promise(function (resolve) {
-        humanQueue[id] = { resolve: resolve };
-        frame.contentWindow.postMessage(
-          { type: "human-detect", id: id, image: snapCanvas.toDataURL("image/jpeg", 0.72) },
-          location.origin
-        );
-        window.setTimeout(function () {
-          if (!humanQueue[id]) return;
-          delete humanQueue[id];
-          resolve(null);
-        }, 8000);
-      });
+    var frame = grabFrame(vid);
+    if (!frame || !humanFrame) return Promise.resolve(null);
+    var id = ++humanSeq;
+    return new Promise(function (resolve) {
+      humanQueue[id] = { resolve: resolve };
+      humanFrame.contentWindow.postMessage(
+        { type: "human-detect", id: id, image: frame.toDataURL("image/jpeg", 0.72) },
+        location.origin
+      );
+      window.setTimeout(function () {
+        if (!humanQueue[id]) return;
+        delete humanQueue[id];
+        resolve(null);
+      }, 8000);
     });
   }
 
-  function studentKey(siswa) {
+  function onRefProgress(list, seen, total) {
+    refSeen = seen || (list ? list.length : 0);
+    refTotal = total || refTotal;
+    paintStatus();
+  }
+
+  function personKey(siswa) {
     var nis = String((siswa && siswa.nis) || "").replace(/\D/g, "");
     if (nis) return "nis:" + nis;
     var id = String((siswa && siswa.id) || "");
     return id ? "id:" + id : "";
   }
 
+  function resetStreak() {
+    streakKey = "";
+    streakHits = 0;
+    streakScore = Object.create(null);
+  }
+
+  function confirmFrames(items) {
+    if (!items || !items.length) {
+      resetStreak();
+      return null;
+    }
+    var topKey = personKey(items[0].siswa);
+    if (!topKey) return null;
+    if (topKey !== streakKey) {
+      streakKey = topKey;
+      streakHits = 1;
+      streakScore = Object.create(null);
+    } else {
+      streakHits++;
+    }
+    for (var i = 0; i < items.length; i++) {
+      var key = personKey(items[i].siswa);
+      if (!key) continue;
+      if (!streakScore[key]) streakScore[key] = { siswa: items[i].siswa, sum: 0, n: 0 };
+      streakScore[key].sum += items[i].percent;
+      streakScore[key].n += 1;
+    }
+    if (streakHits < CONFIRM_FRAMES) return { pending: streakHits };
+    var averaged = [];
+    for (var name in streakScore) {
+      if (!Object.prototype.hasOwnProperty.call(streakScore, name)) continue;
+      var row = streakScore[name];
+      averaged.push({ siswa: row.siswa, percent: Math.round(row.sum / row.n) });
+    }
+    averaged.sort(function (a, b) {
+      return b.percent - a.percent;
+    });
+    return { items: averaged.slice(0, MAX_LIST) };
+  }
+
+  function seedFromCache() {
+    var api = facePay();
+    if (!api || !api.readCachedRefs) return Promise.resolve(0);
+    return api.readCachedRefs().then(function (cached) {
+      if (!cached || !cached.length) return 0;
+      adoptLocal(cached);
+      if (api.pushDescriptors) api.pushDescriptors(cached);
+      paintStatus();
+      return cached.length;
+    });
+  }
+
+  function probeDb() {
+    var url = cfg().descriptorsUrl;
+    if (!url) return Promise.resolve(0);
+    var request = fetch(url, {
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" },
+    })
+      .then(function (res) {
+        return res.json();
+      })
+      .then(function (data) {
+        return data && data.ok ? Number(data.ready) || 0 : 0;
+      })
+      .catch(function () {
+        return 0;
+      });
+    var timeout = new Promise(function (resolve) {
+      window.setTimeout(function () {
+        resolve(0);
+      }, 4000);
+    });
+    return Promise.race([request, timeout]);
+  }
+
+  function loadFacePayRefs() {
+    if (localRefs.length) return Promise.resolve(localRefs.length);
+    if (refsJob) return refsJob;
+    var api = facePay();
+    if (!api || !api.ensureRefs) return Promise.resolve(0);
+    refsLoading = true;
+    compareMode = "pending";
+    window.CashlessFaceRefProgress = onRefProgress;
+    paintStatus();
+    refsJob = api
+      .ensureRefs()
+      .then(function () {
+        var list = api.getRefs ? api.getRefs() : [];
+        refsLoading = false;
+        var count = adoptLocal(list);
+        if (!count) compareMode = "server";
+        paintStatus();
+        if (!count) {
+          setStatus("<strong>Kamera aktif.</strong> Foto wajah belum ditemukan di database.", "warn");
+        }
+        return count;
+      })
+      .catch(function (err) {
+        refsLoading = false;
+        refsJob = null;
+        compareMode = "server";
+        throw err;
+      });
+    return refsJob;
+  }
+
+  function matchOnServer(descriptor) {
+    var url = cfg().matchUrl;
+    if (!url) return Promise.reject(new Error("Endpoint perbandingan belum ada"));
+    var values = [];
+    for (var i = 0; i < descriptor.length; i++) values.push(Number(descriptor[i]));
+    return jsonPost(url, { descriptor: values }).then(function (data) {
+      return {
+        ready: Number(data.ready) || 0,
+        items: (data.data || []).map(function (row) {
+          return {
+            siswa: {
+              id: row.id || "",
+              nis: row.nis || "",
+              nama: row.nama || "",
+            },
+            percent: Number(row.percent) || 0,
+          };
+        }),
+      };
+    });
+  }
+
   function resetList() {
     listLocked = false;
     missStreak = 0;
-  }
-
-  function rank(descriptor) {
-    var best = Object.create(null);
-    for (var i = 0; i < refs.length; i++) {
-      var siswa = refs[i].siswa || {};
-      var key = studentKey(siswa);
-      if (!key) continue;
-      var percent = similarityPercent(descriptor, refs[i].descriptor);
-      if (percent < MIN_PERCENT) continue;
-      if (!best[key] || percent > best[key].percent) {
-        best[key] = { siswa: siswa, percent: percent, key: key };
-      }
-    }
-    var scored = [];
-    for (var k in best) {
-      if (Object.prototype.hasOwnProperty.call(best, k)) scored.push(best[k]);
-    }
-    scored.sort(function (a, b) {
-      return b.percent - a.percent;
-    });
-    return scored.slice(0, MAX_LIST);
+    resetStreak();
   }
 
   function renderList(items, emptyNote) {
     var box = $("opsi2-list");
     if (!box || payOpen) return;
     if (!items || !items.length) {
+      box._items = [];
       box.innerHTML =
         '<div class="list-group-item text-muted">' +
         escapeHtml(emptyNote || "Belum ada wajah yang cukup mirip.") +
@@ -263,7 +444,10 @@
     }
     box.innerHTML = items
       .map(function (item, idx) {
-        var strong = item.percent >= 60 ? " text-success" : "";
+        var badgeStyle =
+          item.percent >= 80
+            ? "background:#dcfce7;color:#166534;font-size:0.95rem;"
+            : "background:#f1f5f9;color:#475569;font-size:0.95rem;";
         return (
           '<button type="button" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center" data-idx="' +
           idx +
@@ -273,9 +457,9 @@
           '</strong><br><small class="text-muted">NIS ' +
           escapeHtml(item.siswa.nis || "-") +
           "</small></span>" +
-          '<span class="badge rounded-pill' +
-          strong +
-          '" style="background:#eef2ff;color:#3730a3;font-size:0.95rem;">' +
+          '<span class="badge rounded-pill" style="' +
+          badgeStyle +
+          '">' +
           item.percent +
           "%</span></button>"
         );
@@ -285,8 +469,9 @@
   }
 
   function stopCamera() {
+    detectLoopOn = false;
     if (detectTimer) {
-      clearInterval(detectTimer);
+      clearTimeout(detectTimer);
       detectTimer = null;
     }
     var vid = $("opsi2-video");
@@ -319,47 +504,90 @@
     }
     return window.presensiOpenWebcam(vid).then(function (s) {
       stream = s;
-      detectTimer = window.setInterval(runDetect, DETECT_MS);
-      setStatus(
-        "<strong>Kamera aktif.</strong> Beberapa anak yang paling mirip ditampilkan sekali, lalu daftarnya tetap sampai wajah berikutnya.",
-        "ok"
-      );
+      detectLoopOn = true;
+      runDetect();
+      paintStatus();
       $("opsi2-cam-start").hidden = true;
       $("opsi2-cam-stop").hidden = false;
       $("opsi2-cam-flip").hidden = false;
     });
   }
 
+  function scheduleDetect(delay) {
+    if (!detectLoopOn || payOpen || !stream) return;
+    if (detectTimer) clearTimeout(detectTimer);
+    detectTimer = window.setTimeout(runDetect, delay);
+  }
+
+  function grabFrame(vid) {
+    var vw = vid.videoWidth || 0;
+    var vh = vid.videoHeight || 0;
+    if (!vw || !vh) return null;
+    var maxW = 640;
+    var scale = vw > maxW ? maxW / vw : 1;
+    var w = Math.max(1, Math.round(vw * scale));
+    var h = Math.max(1, Math.round(vh * scale));
+    if (!snapCanvas) snapCanvas = document.createElement("canvas");
+    if (snapCanvas.width !== w) snapCanvas.width = w;
+    if (snapCanvas.height !== h) snapCanvas.height = h;
+    snapCanvas.getContext("2d", { willReadFrequently: true }).drawImage(vid, 0, 0, w, h);
+    return snapCanvas;
+  }
+
   function runDetect() {
-    if (!stream || busyDetect || !refs.length || payOpen || !humanFrame) return;
+    if (!detectLoopOn || !stream || payOpen) return;
+    if (busyDetect || compareMode !== "human" || !humanFrame) {
+      scheduleDetect(200);
+      return;
+    }
     var vid = $("opsi2-video");
-    if (!vid || vid.readyState < 2) return;
+    if (!vid || vid.readyState < 2) {
+      scheduleDetect(80);
+      return;
+    }
     busyDetect = true;
     embedCamera(vid)
       .then(function (embedding) {
         busyDetect = false;
+        if (!detectLoopOn || payOpen) return;
         if (!embedding || embedding.length < 32) {
-          if (!listLocked) return;
-          missStreak++;
-          if (missStreak >= HOLD_MISSES) {
-            resetList();
-            renderList([], "Arahkan wajah ke kamera.");
+          if (listLocked) {
+            missStreak++;
+            if (missStreak >= HOLD_MISSES) {
+              resetList();
+              renderList([], "Arahkan wajah ke kamera.");
+            }
           }
+          scheduleDetect(DETECT_GAP_MS);
           return;
         }
         missStreak = 0;
-        if (listLocked) return;
-        var items = rank(embedding);
-        if (!items.length) return;
+        if (listLocked) {
+          scheduleDetect(DETECT_GAP_MS);
+          return;
+        }
+        var confirmed = confirmFrames(rankDb(embedding));
+        if (!confirmed) {
+          renderList([], "Belum ada wajah yang cukup mirip.");
+          scheduleDetect(120);
+          return;
+        }
+        if (confirmed.pending) {
+          renderList([], "Membaca beberapa frame (" + confirmed.pending + "/" + CONFIRM_FRAMES + ").");
+          scheduleDetect(120);
+          return;
+        }
         listLocked = true;
-        renderList(items);
+        renderList(confirmed.items);
         setStatus(
           "<strong>Pilih salah satu.</strong> Daftar tidak berubah supaya mudah diklik. Tekan Cari kemiripan lagi untuk menghitung ulang.",
           "ok"
         );
+        scheduleDetect(DETECT_GAP_MS);
       })
       .catch(function () {
         busyDetect = false;
+        if (detectLoopOn && !payOpen) scheduleDetect(200);
       });
   }
 
@@ -405,8 +633,9 @@
     pending = null;
     var card = $("opsi2-pay");
     if (card) card.hidden = true;
-    if (refs.length && stream && !detectTimer) {
-      detectTimer = window.setInterval(runDetect, DETECT_MS);
+    if (compareMode === "human" && stream) {
+      detectLoopOn = true;
+      scheduleDetect(DETECT_GAP_MS);
     }
   }
 
@@ -414,8 +643,9 @@
     var nis = String(siswa.nis || "").replace(/\D/g, "");
     if (!nis) return;
     payOpen = true;
+    detectLoopOn = false;
     if (detectTimer) {
-      clearInterval(detectTimer);
+      clearTimeout(detectTimer);
       detectTimer = null;
     }
     pending = {
@@ -504,21 +734,16 @@
   }
 
   function prepare() {
-    setStatus("<strong>Mengambil vektor wajah dari database…</strong>", "");
+    compareMode = "pending";
+    paintStatus();
     return Promise.all([loadEmbeddings(), ensureHuman()]).then(function (result) {
-      var count = result[0];
-      if (!count) {
-        setStatus(
-          "<strong>Database belum punya vektor wajah.</strong> Foto tidak diproses di tab ini.",
-          "warn"
-        );
+      if (!result[0]) {
+        setStatus("<strong>Kamera aktif.</strong> Database belum punya data wajah.", "warn");
         return 0;
       }
-      setStatus(
-        "<strong>Siap.</strong> " + count + " vektor dari database. Kamera langsung memindai.",
-        "ok"
-      );
-      return count;
+      compareMode = "human";
+      paintStatus();
+      return result[0];
     });
   }
 
@@ -547,18 +772,11 @@
     var start = $("opsi2-cam-start");
     if (start) {
       start.addEventListener("click", function () {
-        if (!refs.length) {
-          prepare()
-            .then(function (count) {
-              if (count) return startCamera();
-            })
-            .catch(function (err) {
-              setStatus("<strong>Gagal menyiapkan scan.</strong> " + escapeHtml(err && err.message), "warn");
-            });
-          return;
-        }
         startCamera().catch(function () {
           setStatus("<strong>Kamera gagal.</strong> Izinkan akses kamera.", "warn");
+        });
+        prepare().catch(function (err) {
+          setStatus("<strong>Gagal menyiapkan scan.</strong> " + escapeHtml(err && err.message), "warn");
         });
       });
     }
@@ -574,13 +792,15 @@
       flip.addEventListener("click", function () {
         var vid = $("opsi2-video");
         if (!vid || typeof window.presensiSwitchCamera !== "function") return;
+        detectLoopOn = false;
         if (detectTimer) {
-          clearInterval(detectTimer);
+          clearTimeout(detectTimer);
           detectTimer = null;
         }
         window.presensiSwitchCamera(vid).then(function (s) {
           stream = s;
-          detectTimer = window.setInterval(runDetect, DETECT_MS);
+          detectLoopOn = true;
+          runDetect();
         });
       });
     }
@@ -589,15 +809,17 @@
     var reload = $("opsi2-reload");
     if (reload) {
       reload.addEventListener("click", function () {
-        stopCamera();
         closePay();
-        prepare()
-          .then(function (count) {
-            if (count) return startCamera();
-          })
-          .catch(function () {
-            setStatus("<strong>Gagal membaca data wajah.</strong>", "warn");
+        resetList();
+        renderList([], "Arahkan wajah ke kamera.");
+        if (!stream) {
+          startCamera().catch(function () {
+            setStatus("<strong>Kamera gagal.</strong> Izinkan akses kamera.", "warn");
           });
+        }
+        prepare(true).catch(function () {
+          setStatus("<strong>Gagal membaca data wajah dari database.</strong>", "warn");
+        });
       });
     }
     var cancel = $("opsi2-cancel");
@@ -614,23 +836,22 @@
       bindUi();
     }
     if (started) {
-      if (refs.length && !stream) startCamera().catch(function () {});
+      if (!stream) startCamera().catch(function () {});
       return;
     }
     started = true;
-    prepare()
-      .then(function (count) {
-        if (count) return startCamera();
-      })
-      .catch(function (err) {
-        started = false;
-        setStatus("<strong>Gagal menyiapkan Opsi 2.</strong> " + escapeHtml(err && err.message), "warn");
-      });
+    startCamera().catch(function () {
+      setStatus("<strong>Kamera gagal.</strong> Izinkan akses kamera.", "warn");
+    });
+    prepare().catch(function (err) {
+      setStatus("<strong>Gagal menyiapkan Opsi 2.</strong> " + escapeHtml(err && err.message), "warn");
+    });
   }
 
   window.CashlessTapBelanjaFaceOpsi2 = {
     init: init,
     stop: function () {
+      if (window.CashlessFaceRefProgress === onRefProgress) window.CashlessFaceRefProgress = null;
       stopCamera();
       closePay();
     },

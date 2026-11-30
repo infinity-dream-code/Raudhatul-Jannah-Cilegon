@@ -9,10 +9,10 @@
         <button type="button" class="btn btn-success btn-sm" id="opsi2-cam-start">Aktifkan kamera</button>
         <button type="button" class="btn btn-outline-secondary btn-sm" id="opsi2-cam-stop" hidden>Hentikan</button>
         <button type="button" class="btn btn-outline-secondary btn-sm" id="opsi2-cam-flip" hidden>Ganti kamera</button>
-        <button type="button" class="btn btn-outline-primary btn-sm" id="opsi2-reload">Muat ulang wajah</button>
+        <button type="button" class="btn btn-outline-primary btn-sm" id="opsi2-reload">Segarkan data</button>
     </div>
 
-    <div id="opsi2-status" class="k-status mb-2" role="status">Scan membaca vektor wajah dari database. Foto tidak diproses.</div>
+    <div id="opsi2-status" class="k-status mb-2" role="status">Kamera langsung menyala. Wajah dibandingkan ke data yang sudah ada di database.</div>
 
     <div class="row g-3">
         <div class="col-lg-7">
@@ -20,7 +20,7 @@
                 <video id="opsi2-video" playsinline autoplay muted style="width:100%;border-radius:12px;background:#000;min-height:280px;"></video>
             </div>
             <p class="text-muted small mt-2 mb-0">
-                Vektor wajah dibaca dari database. Foto siswa tidak diunduh dan tidak diproses.
+                Foto siswa tidak diunduh dan tidak diproses. Kemiripan dibaca dari data wajah yang sudah tersimpan di database.
                 Hasil scan menampilkan beberapa anak yang paling mirip, masing-masing satu kali.
                 Daftar tidak berubah-ubah supaya mudah dipilih, lalu admin yang menekan untuk bayar.
             </p>

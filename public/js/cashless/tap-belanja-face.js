@@ -424,6 +424,37 @@
     };
   }
 
+  function descriptorValues(descriptor) {
+    if (!descriptor || descriptor.length < 128) return null;
+    var values = [];
+    for (var i = 0; i < 128; i++) values.push(Number(descriptor[i]));
+    return values;
+  }
+
+  function pushDescriptors(list) {
+    var url = cashlessFaceCfg().descriptorsUrl;
+    if (!url || !list || !list.length) return Promise.resolve(0);
+    var items = [];
+    for (var i = 0; i < list.length; i++) {
+      var row = list[i];
+      var siswa = (row && row.siswa) || {};
+      var values = descriptorValues(row && row.descriptor);
+      if (!siswa.id || !values) continue;
+      items.push({ id: String(siswa.id), descriptor: values });
+    }
+    function postSlice(start, saved) {
+      if (start >= items.length) return Promise.resolve(saved);
+      return cashlessFaceJson("POST", url, { items: items.slice(start, start + 40) })
+        .then(function (data) {
+          return postSlice(start + 40, saved + (Number(data.saved) || 0));
+        })
+        .catch(function () {
+          return saved;
+        });
+    }
+    return postSlice(0, 0);
+  }
+
   function saveRefsCache(metaSig, builtRefs) {
     var payload = {
       metaSignature: metaSig,
@@ -459,6 +490,12 @@
       .catch(function () {
         return [];
       });
+  }
+
+  function publishRefProgress(list, seen, total) {
+    var hook = window.CashlessFaceRefProgress;
+    if (typeof hook !== "function" || !list || !list.length) return;
+    hook(list.slice(), seen || list.length, total || 0);
   }
 
   function embedOne(siswa) {
@@ -518,6 +555,7 @@
             if (item) {
               localRefs.push(item);
               ok++;
+              publishRefProgress(localRefs, seen, totalHint);
             } else {
               fail++;
             }
@@ -544,6 +582,7 @@
         }
         return embedRows(rows).then(function () {
           if (token !== buildRefsToken) return 0;
+          publishRefProgress(localRefs, seen, totalHint);
           if (page < last) return pageLoop(page + 1, nextReq);
           if (!ok) {
             if (!refs.length) {
@@ -565,6 +604,7 @@
             var sig = typeof value === "string" ? value : metaSignature(value || []);
             if (!sig) sig = "pending:" + ok;
             return saveRefsCache(sig, refs).then(function () {
+              pushDescriptors(refs);
               return ok;
             });
           });
@@ -601,6 +641,7 @@
       var cached = forceReload ? [] : payloadToRefs(payload);
       if (cached.length) {
         refs = cached;
+        pushDescriptors(cached);
         setStatus(
           "<strong>Referensi siap:</strong> " +
             cached.length +
@@ -1396,6 +1437,7 @@
       return refs;
     },
     readCachedRefs: readCachedRefs,
+    pushDescriptors: pushDescriptors,
     ensureModels: function () {
       if (typeof faceapi === "undefined") {
         return Promise.reject(new Error("face-api belum dimuat"));
