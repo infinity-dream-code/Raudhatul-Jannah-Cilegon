@@ -33,7 +33,9 @@ class CashlessAuthController extends Controller
             'password.required' => 'Silahkan isi password terlebih dahulu.',
         ];
 
-        $turnstileSecret = trim((string) config('services.turnstile.secret_key'));
+        $turnstileSecret = config('services.turnstile.enabled')
+            ? trim((string) config('services.turnstile.secret_key'))
+            : '';
         if ($turnstileSecret !== '') {
             $rules['cf-turnstile-response'] = 'required|string';
             $messages['cf-turnstile-response.required'] = 'Captcha wajib diisi.';

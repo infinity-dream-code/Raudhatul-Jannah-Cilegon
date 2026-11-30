@@ -26,6 +26,9 @@
             <li class="nav-item">
                 <button class="nav-link" id="tab-face-btn" data-bs-toggle="pill" data-bs-target="#tab-face" type="button" role="tab">Wajah (FacePay)</button>
             </li>
+            <li class="nav-item">
+                <button class="nav-link" id="tab-face2-btn" data-bs-toggle="pill" data-bs-target="#tab-face2" type="button" role="tab">Wajah Opsi 2</button>
+            </li>
         </ul>
 
         <div class="tab-content">
@@ -102,6 +105,10 @@
             <div class="tab-pane fade" id="tab-face" role="tabpanel">
                 @include('cashless.admin.tap_belanja._face')
             </div>
+
+            <div class="tab-pane fade" id="tab-face2" role="tabpanel">
+                @include('cashless.admin.tap_belanja._face_opsi2')
+            </div>
         </div>
     </div>
 @endsection
@@ -114,24 +121,41 @@
         <script>
             window.TAP_BELANJA_FACE = {
                 referencesUrl: @json(route('cashless.admin.tap-belanja.face-references')),
+                embeddingsUrl: @json(route('cashless.admin.tap-belanja.face-embeddings')),
                 saldoUrl: @json(route('cashless.admin.tap-belanja.get-saldo-nis')),
                 paymentUrl: @json(route('cashless.admin.tap-belanja.payment-nis')),
                 csrf: @json(csrf_token()),
                 modelUrl: @json(asset('vendor/face-api/weights')),
+                humanUrl: @json(asset('vendor/human/human.js')),
+                humanModelUrl: @json(asset('vendor/human/models')),
+                humanFrameUrl: @json(asset('js/cashless/human-frame.html')),
             };
         </script>
-        <script src="{{ asset('js/cashless/tap-belanja-face.js') }}?v=20261013c"></script>
+        <script src="{{ asset('js/cashless/tap-belanja-face.js') }}?v=20261130d"></script>
+        <script src="{{ asset('js/cashless/tap-belanja-face-opsi2.js') }}?v=20261130f"></script>
         <script defer>
             document.addEventListener('DOMContentLoaded', function () {
                 var faceTab = document.getElementById('tab-face-btn');
+                var faceTab2 = document.getElementById('tab-face2-btn');
                 var started = false;
                 function bootFace() {
-                    if (started || !window.CashlessTapBelanjaFace) return;
-                    started = true;
-                    window.CashlessTapBelanjaFace.init();
+                    if (window.CashlessTapBelanjaFaceOpsi2) window.CashlessTapBelanjaFaceOpsi2.stop();
+                    if (!window.CashlessTapBelanjaFace) return;
+                    if (!started) {
+                        started = true;
+                        if (window.CashlessTapBelanjaFace.ensureRefs) {
+                            window.CashlessTapBelanjaFace.ensureRefs();
+                        }
+                    }
                 }
                 if (faceTab) {
                     faceTab.addEventListener('shown.bs.tab', bootFace);
+                }
+                if (faceTab2) {
+                    faceTab2.addEventListener('shown.bs.tab', function () {
+                        if (window.CashlessTapBelanjaFace) window.CashlessTapBelanjaFace.stopCamera();
+                        if (window.CashlessTapBelanjaFaceOpsi2) window.CashlessTapBelanjaFaceOpsi2.init();
+                    });
                 }
             });
         </script>

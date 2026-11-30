@@ -39,7 +39,13 @@ return [
     ],
 
     "turnstile" => [
-        "enabled" => env("TURNSTILE_ENABLED", true),
+        "enabled" => filter_var(
+            env(
+                "TURNSTILE_ENABLED",
+                env("APP_ENV", "production") === "local" ? "false" : "true",
+            ),
+            FILTER_VALIDATE_BOOLEAN,
+        ),
         "site_key" => env("TURNSTILE_SITE_KEY")
             ?: env(
                 env("APP_ENV", "production") === "local"

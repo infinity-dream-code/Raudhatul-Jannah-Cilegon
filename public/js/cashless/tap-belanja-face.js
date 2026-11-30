@@ -388,6 +388,26 @@
     });
   }
 
+  function readCachedRefs() {
+    return idbGet(CACHE_KEY)
+      .then(function (payload) {
+        if (!payload || !payload.items || !payload.items.length) return [];
+        if (Date.now() - (payload.savedAt || 0) > CACHE_MAX_AGE_MS) return [];
+        return payload.items
+          .map(function (item) {
+            if (!item || !item.descriptor || !item.siswa) return null;
+            return {
+              siswa: item.siswa,
+              descriptor: new Float32Array(item.descriptor),
+            };
+          })
+          .filter(Boolean);
+      })
+      .catch(function () {
+        return [];
+      });
+  }
+
   function loadRefsCache(signature) {
     return idbGet(CACHE_KEY)
       .then(function (payload) {
@@ -495,7 +515,6 @@
       faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
     ]).then(function () {
       modelsReady = true;
-      return buildRefs();
     });
   }
 
@@ -651,6 +670,11 @@
     var sisaLimitElInit = $("kantin-pay-sisa-limit");
     if (limitElInit) limitElInit.textContent = "Memuat…";
     if (sisaLimitElInit) sisaLimitElInit.textContent = "Memuat…";
+    var sisaElInit = $("kantin-pay-sisa");
+    if (sisaElInit) {
+      sisaElInit.textContent = "—";
+      sisaElInit.classList.remove("k-modal__sisa--bad");
+    }
     if (conf) conf.disabled = true;
     if (err) {
       err.hidden = true;
@@ -1012,19 +1036,33 @@
     window.addEventListener("beforeunload", stopCamera);
   }
 
+  var pageReady = false;
+
   function init() {
     if (!cashlessFaceCfg().referencesUrl) {
       setStatus("<strong>FacePay belum dikonfigurasi.</strong>", "warn");
       return;
     }
-    bindUi();
-    loadModels().catch(function (err) {
+    if (!pageReady) {
+      pageReady = true;
+      bindUi();
+    }
+    if (modelsReady) return Promise.resolve();
+    return loadModels().catch(function () {
       setStatus("<strong>Gagal memuat model wajah.</strong> Muat ulang halaman.", "warn");
     });
   }
 
   window.CashlessTapBelanjaFace = {
     init: init,
+    ensureRefs: function () {
+      if (refs.length) return Promise.resolve(refs.length);
+      var ready = modelsReady ? Promise.resolve() : init();
+      return Promise.resolve(ready).then(function () {
+        if (refs.length) return refs.length;
+        return buildRefs();
+      });
+    },
     reloadReferences: function () {
       return buildRefs(true);
     },
@@ -1038,6 +1076,23 @@
       return startCamera();
     },
     stopCamera: stopCamera,
+    getRefs: function () {
+      return refs;
+    },
+    readCachedRefs: readCachedRefs,
+    ensureModels: function () {
+      if (typeof faceapi === "undefined") {
+        return Promise.reject(new Error("face-api belum dimuat"));
+      }
+      if (modelsReady) return Promise.resolve();
+      return Promise.all([
+        faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
+        faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+        faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
+      ]).then(function () {
+        modelsReady = true;
+      });
+    },
   };
 
   if (document.readyState === "loading") {

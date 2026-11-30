@@ -9,6 +9,7 @@ use App\Support\FacePay\FaceKantinBelanjaLog;
 use App\Support\FacePay\FaceStudentRepository;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
@@ -25,6 +26,7 @@ class TapBelanjaController extends Controller
     public function index(FaceStudentRepository $faceRepo)
     {
         $faceStatus = $faceRepo->pingStatus();
+        $this->warmCashlessDb();
 
         return view('cashless.admin.tap_belanja.index', [
             'title' => $this->title,
@@ -45,6 +47,22 @@ class TapBelanjaController extends Controller
         return response()->json([
             'ok' => true,
             'data' => $faceRepo->listWithFoto(),
+        ]);
+    }
+
+    public function faceEmbeddings(FaceStudentRepository $faceRepo): JsonResponse
+    {
+        $faceStatus = $faceRepo->pingStatus();
+        if (!$faceStatus['ok']) {
+            return response()->json([
+                'ok' => false,
+                'error' => 'Layanan FacePay sementara tidak tersedia. Hubungi admin ICT.',
+            ], 502);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'data' => $faceRepo->listEmbeddings(),
         ]);
     }
 
@@ -74,23 +92,37 @@ class TapBelanjaController extends Controller
         }
 
         try {
-            $resolved = $this->resolveSiswaByNis($nis);
-            if (!$resolved) {
+            $snap = $this->snapshotSiswa($nis);
+            if (!$snap) {
                 return response()->json(['ok' => false, 'error' => 'Siswa / kartu tidak ditemukan di cashless'], 422);
             }
 
-            $nama = $resolved['nama'];
-            $saldo = $this->resolveSaldo($resolved['tap_id'], $resolved['cust_id'], $nama);
+            $nama = $snap['nama'];
+            $saldo = $snap['saldo'];
+            if ($this->saldoFunctionAvailable()) {
+                $fromSp = $this->resolveSaldo($snap['tap_id'], $snap['cust_id'], $nama);
+                if ($fromSp !== $snap['saldo'] || $nama !== $snap['nama']) {
+                    $saldo = $fromSp;
+                }
+            }
+
+            $batasan = $this->cachedBatasan();
+            $limitHarian = (int) ($batasan->batas_belanja_hari ?? 0);
+            $terpakai = $snap['terpakai'];
 
             return response()->json([
                 'ok' => true,
                 'data' => [
                     'nokartu' => $nis,
-                    'tap_id' => $resolved['tap_id'],
+                    'tap_id' => $snap['tap_id'],
                     'nama' => $nama,
                     'saldo' => $saldo,
                     'siswaId' => (string) $request->input('siswaId', ''),
-                ] + SmBatasan::limitInfoFor($resolved['cust_id']),
+                    'limit_harian' => $limitHarian,
+                    'terpakai_hari_ini' => $terpakai,
+                    'sisa_limit_harian' => $limitHarian > 0 ? max(0, $limitHarian - $terpakai) : null,
+                    'batasan_utang' => (int) ($batasan->batasan_utang ?? 0),
+                ],
             ]);
         } catch (\Throwable $e) {
             Log::error('getSaldoByNis', ['nis' => $nis, 'error' => $e->getMessage()]);
@@ -246,10 +278,127 @@ class TapBelanjaController extends Controller
     }
 
     /**
+     * Satu perjalanan jaringan: identitas siswa, saldo buku, dan pemakaian limit hari ini.
+     *
+     * @return array{tap_id: string, cust_id: string, nama: string, nocust: string, saldo: int, terpakai: int}|null
+     */
+    private function snapshotSiswa(string $nis): ?array
+    {
+        $nis = trim($nis);
+        if ($nis === '') {
+            return null;
+        }
+
+        $start = now()->startOfDay()->format('Y-m-d H:i:s');
+        $end = now()->startOfDay()->addDay()->format('Y-m-d H:i:s');
+
+        $rows = DB::connection('DATA_MYSQL')->select(
+            'SELECT c.CUSTID AS cust_id,
+                    TRIM(c.NOCUST) AS nocust,
+                    TRIM(c.NMCUST) AS nama,
+                    (SELECT TRIM(p.PID) FROM sm_pin p WHERE p.CUSTID = c.CUSTID ORDER BY p.PID LIMIT 1) AS pid,
+                    (SELECT COALESCE(SUM(t.KREDIT), 0) - COALESCE(SUM(t.DEBET), 0)
+                       FROM sccttran_cashless t WHERE t.CUSTID = c.CUSTID) AS saldo,
+                    (SELECT COALESCE(SUM(t.DEBET), 0)
+                       FROM sccttran_cashless t
+                      WHERE t.CUSTID = c.CUSTID
+                        AND t.FIDBANK = \'BUY\'
+                        AND UPPER(TRIM(COALESCE(t.METODE, \'\'))) <> \'UTANG\'
+                        AND t.TRXDATE >= ?
+                        AND t.TRXDATE < ?) AS terpakai
+               FROM scctcust c
+              WHERE TRIM(CAST(c.STCUST AS CHAR)) = \'1\'
+                AND (
+                    TRIM(c.NOCUST) = ?
+                    OR EXISTS (SELECT 1 FROM sm_pin p2 WHERE p2.CUSTID = c.CUSTID AND p2.PID = ?)
+                )
+              LIMIT 1',
+            [$start, $end, $nis, $nis]
+        );
+
+        $row = $rows[0] ?? null;
+        if (!$row) {
+            return null;
+        }
+
+        $nocust = trim((string) ($row->nocust ?? ''));
+        $pid = trim((string) ($row->pid ?? ''));
+
+        return [
+            'tap_id' => $pid !== '' ? $pid : $nocust,
+            'nocust' => $nocust,
+            'cust_id' => trim((string) ($row->cust_id ?? '')),
+            'nama' => trim((string) ($row->nama ?? '')),
+            'saldo' => (int) ($row->saldo ?? 0),
+            'terpakai' => (int) ($row->terpakai ?? 0),
+        ];
+    }
+
+    private function cachedBatasan(): object
+    {
+        $row = Cache::remember('cashless_batasan_aktif', 300, function () {
+            $found = DB::connection('DATA_MYSQL')
+                ->table('sm_batasan')
+                ->where('aktif', 1)
+                ->orderByDesc('urut')
+                ->first(['batas_belanja_hari', 'batasan_utang']);
+
+            return [
+                'batas_belanja_hari' => (int) ($found->batas_belanja_hari ?? 0),
+                'batasan_utang' => (int) ($found->batasan_utang ?? 0),
+            ];
+        });
+
+        return (object) $row;
+    }
+
+    private function saldoFunctionAvailable(): bool
+    {
+        return Cache::remember('cashless_fn_get_saldo_1va', 3600, function () {
+            try {
+                $row = DB::connection('DATA_MYSQL')->selectOne(
+                    'SELECT COUNT(*) AS c
+                       FROM information_schema.ROUTINES
+                      WHERE ROUTINE_SCHEMA = DATABASE()
+                        AND ROUTINE_NAME = ?',
+                    ['GetSaldoCard_1VACashless']
+                );
+
+                return ((int) ($row->c ?? 0)) > 0;
+            } catch (\Throwable) {
+                return false;
+            }
+        });
+    }
+
+    private function warmCashlessDb(): void
+    {
+        try {
+            DB::connection('DATA_MYSQL')->select('SELECT 1');
+            $this->saldoFunctionAvailable();
+            $this->cachedBatasan();
+        } catch (\Throwable $e) {
+            Log::warning('Tap belanja warmup database gagal', [
+                'message' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
      * Ambil saldo dari SP bila format valid; fallback ke sccttran_cashless.
      */
     private function resolveSaldo(string $tapId, string $custId, string &$nama): int
     {
+        if (!$this->saldoFunctionAvailable()) {
+            $agg = DB::connection('DATA_MYSQL')
+                ->table('sccttran_cashless')
+                ->where('CUSTID', $custId)
+                ->selectRaw('COALESCE(SUM(KREDIT),0) - COALESCE(SUM(DEBET),0) AS saldo')
+                ->value('saldo');
+
+            return (int) $agg;
+        }
+
         try {
             $rows = DB::connection('DATA_MYSQL')
                 ->select('SELECT GetSaldoCard_1VACashless(?) AS saldo', [$tapId]);

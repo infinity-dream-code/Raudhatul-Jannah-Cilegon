@@ -237,7 +237,7 @@
         </div>
     </div>
 
-    @if(($useMathFallback ?? false) === false)
+    @if(($useMathFallback ?? false) === false && config('services.turnstile.enabled', true) && filled(config('services.turnstile.site_key')))
     <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer onerror="window.handleTurnstileLoadError && window.handleTurnstileLoadError()"></script>
     @endif
 

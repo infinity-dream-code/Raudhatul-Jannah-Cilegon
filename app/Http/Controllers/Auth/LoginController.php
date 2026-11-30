@@ -209,6 +209,10 @@ class LoginController extends Controller
 
     protected function shouldUseMathFallback(?Request $request = null): bool
     {
+        if (!config("services.turnstile.enabled", true)) {
+            return false;
+        }
+
         $request ??= request();
 
         if ($request->boolean("cf_fallback")) {

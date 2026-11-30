@@ -1,4 +1,4 @@
-﻿@extends('cashless.layouts.login_layout')
+@extends('cashless.layouts.login_layout')
 @section('content')
     <link rel="stylesheet" href="{{asset('main/css/pages/page-auth.css')}}">
     <style>
@@ -124,7 +124,7 @@
                                 </div>
                                 @enderror
                             </div>
-                            @if(config('services.turnstile.site_key'))
+                            @if(config('services.turnstile.enabled') && config('services.turnstile.site_key'))
                             <div class="mb-3 text-center">
                                 <div class="cf-turnstile" data-sitekey="{{ config('services.turnstile.site_key') }}" data-language="id"></div>
                                    @error('captcha')
@@ -148,7 +148,7 @@
         </div>
     </div>
 
-    @if(config('services.turnstile.site_key'))
+    @if(config('services.turnstile.enabled') && config('services.turnstile.site_key'))
     <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
     @endif
 
