@@ -7,9 +7,14 @@
   var MODEL_URL =
     (window.TAP_BELANJA_FACE && window.TAP_BELANJA_FACE.modelUrl) ||
     "/vendor/face-api/weights";
-  var MATCH_THRESHOLD = 0.48;
+  // Jarak Euclidean face-api. Sama orang di webcam biasanya 0.40–0.55.
+  // Di bawah SURE langsung buka modal. Sampai THRESHOLD butuh 2 frame orang yang sama.
+  var MATCH_SURE = 0.46;
+  var MATCH_THRESHOLD = 0.55;
+  // Hanya ditolak kalau dua siswa hampir seri, supaya tidak salah anak.
+  var MARGIN_BLOCK = 0.015;
+  var MIN_FACE_RATIO = 0.08;
   var COOLDOWN_MS = 5000;
-  var DETECT_MS = 500;
   var NOMINAL_MIN = 100;
 
   var stream = null;
@@ -21,6 +26,18 @@
   var modalOpen = false;
   var payInFlight = false;
   var pendingPay = null; // { siswa, nokartu, nama, saldo, nominal }
+  var confirmId = "";
+  var confirmHits = 0;
+  var confirmMiss = 0;
+  var lastLooseStatus = 0;
+  var detectLoopOn = false;
+  var detectCanvas = null;
+  var detectCtx = null;
+  var liveDetectOptions = null;
+  var uiBound = false;
+  var initPromise = null;
+  var buildRefsPromise = null;
+  var buildRefsToken = 0;
 
   function $(id) {
     return document.getElementById(id);
@@ -240,32 +257,82 @@
     return s;
   }
 
-  function loadReferensiSiswa() {
-    var url = cashlessFaceCfg().referencesUrl || "";
-    return fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } })
-      .then(function (res) {
-        return res.text().then(function (text) {
-          var parsed = null;
-          try {
-            parsed = text ? JSON.parse(text) : null;
-          } catch (e) {
-            throw new Error("Respons foto referensi tidak valid");
-          }
-          if (!res.ok || (parsed && parsed.ok === false)) {
-            throw new Error((parsed && parsed.error) || "HTTP " + res.status);
-          }
-          return (parsed && parsed.data) || [];
-        });
-      })
-      .then(function (rows) {
-        return (rows || [])
-          .map(function (s) {
-            return Object.assign({}, s, { fotoWajah: normalizeFotoSrc(s.fotoWajah) });
-          })
-          .filter(function (s) {
-            return s.aktif !== false && s.fotoWajah && s.fotoWajah.length > 80;
-          });
+  function fetchReferensiPage(baseUrl, page, perPage) {
+    var sep = baseUrl.indexOf("?") >= 0 ? "&" : "?";
+    var url = baseUrl + sep + "page=" + page + "&per_page=" + perPage;
+    return fetch(url, {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var trimmed = String(text || "").trim();
+        if (!trimmed) {
+          throw new Error("Respons foto referensi kosong (HTTP " + res.status + ")");
+        }
+        if (trimmed.charAt(0) === "<") {
+          throw new Error(
+            res.status === 401 || res.status === 419
+              ? "Sesi login habis. Muat ulang halaman lalu login lagi."
+              : "Server mengembalikan HTML, bukan JSON (HTTP " + res.status + "). Coba lagi."
+          );
+        }
+        var parsed = null;
+        try {
+          parsed = JSON.parse(trimmed);
+        } catch (e) {
+          throw new Error(
+            "Respons foto referensi tidak valid / kepotong (HTTP " +
+              res.status +
+              ", " +
+              trimmed.length +
+              " byte). Coba muat ulang."
+          );
+        }
+        if (!res.ok || (parsed && parsed.ok === false)) {
+          throw new Error((parsed && parsed.error) || "HTTP " + res.status);
+        }
+        return parsed;
       });
+    });
+  }
+
+  function fetchMeta() {
+    var baseUrl = cashlessFaceCfg().referencesUrl || "";
+    var sep = baseUrl.indexOf("?") >= 0 ? "&" : "?";
+    return fetch(baseUrl + sep + "meta=1", {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    }).then(function (res) {
+      return res.json().then(function (body) {
+        if (!res.ok || !body || body.ok === false) {
+          throw new Error((body && body.error) || "Gagal memeriksa data wajah");
+        }
+        return body.data || [];
+      });
+    });
+  }
+
+  function metaSignature(rows) {
+    return (rows || [])
+      .map(function (row) {
+        return String(row.id || "") + ":" + String(row.fotoLen || 0);
+      })
+      .sort()
+      .join("|");
+  }
+
+  function payloadToRefs(payload) {
+    if (!payload || !payload.items || !payload.items.length) return [];
+    if (Date.now() - (payload.savedAt || 0) > CACHE_MAX_AGE_MS) return [];
+    return payload.items
+      .map(function (item) {
+        if (!item || !item.descriptor || !item.siswa) return null;
+        return {
+          siswa: item.siswa,
+          descriptor: new Float32Array(item.descriptor),
+        };
+      })
+      .filter(Boolean);
   }
 
   var CACHE_DB = "cashless_face_refs_v1";
@@ -346,21 +413,6 @@
       });
   }
 
-  /** Tanda tangan daftar siswa (tanpa menyimpan foto). */
-  function listSignature(list) {
-    return (list || [])
-      .map(function (s) {
-        return [
-          String(s.id || ""),
-          String(s.nis || ""),
-          String((s.fotoWajah || "").length),
-          String((s.nama || "").length),
-        ].join(":");
-      })
-      .sort()
-      .join("|");
-  }
-
   function slimSiswa(s) {
     return {
       id: String(s.id || ""),
@@ -372,9 +424,10 @@
     };
   }
 
-  function saveRefsCache(signature, builtRefs) {
+  function saveRefsCache(metaSig, builtRefs) {
     var payload = {
-      signature: signature,
+      metaSignature: metaSig,
+      signature: metaSig,
       savedAt: Date.now(),
       items: (builtRefs || []).map(function (r) {
         return {
@@ -408,99 +461,200 @@
       });
   }
 
-  function loadRefsCache(signature) {
-    return idbGet(CACHE_KEY)
-      .then(function (payload) {
-        if (!payload || !payload.items || !payload.items.length) return null;
-        if (payload.signature !== signature) return null;
-        if (Date.now() - (payload.savedAt || 0) > CACHE_MAX_AGE_MS) return null;
-        return payload.items
-          .map(function (item) {
-            if (!item || !item.descriptor || !item.siswa) return null;
-            return {
-              siswa: item.siswa,
-              descriptor: new Float32Array(item.descriptor),
-            };
-          })
-          .filter(Boolean);
+  function embedOne(siswa) {
+    return faceapi
+      .fetchImage(siswa.fotoWajah)
+      .then(function (img) {
+        return faceapi
+          .detectSingleFace(img, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.35 }))
+          .withFaceLandmarks()
+          .withFaceDescriptor();
+      })
+      .then(function (det) {
+        if (!det || !det.descriptor) return null;
+        return { siswa: slimSiswa(siswa), descriptor: det.descriptor };
       })
       .catch(function () {
         return null;
       });
   }
 
-  function buildRefs(forceReload) {
-    refs = [];
-    setStatus("<strong>Memuat foto referensi…</strong>", "");
-    return loadReferensiSiswa().then(function (list) {
-      if (!list.length) {
-        setStatus(
-          "<strong>Belum ada foto referensi.</strong> Rekam wajah siswa di panel Admin terlebih dahulu.",
-          "warn"
-        );
-        return 0;
-      }
+  /**
+   * Unduh foto per halaman sambil menghitung descriptor halaman sebelumnya.
+   * Hasil lama di refs tidak dihapus sampai hitungan baru selesai.
+   */
+  function rebuildFromPhotos(token, metaSig) {
+    var perPage = 8;
+    var baseUrl = cashlessFaceCfg().referencesUrl || "";
+    var localRefs = [];
+    var ok = 0;
+    var fail = 0;
+    var seen = 0;
+    var totalHint = 0;
 
-      var signature = listSignature(list);
-
-      var cachePromise = forceReload
-        ? idbDel(CACHE_KEY).then(function () {
-            return null;
-          })
-        : loadRefsCache(signature);
-
-      return cachePromise.then(function (cached) {
-        if (cached && cached.length) {
-          refs = cached;
-          setStatus(
-            "<strong>Referensi siap:</strong> " +
-              cached.length +
-              " wajah (dari cache).",
-            "ok"
-          );
-          return cached.length;
-        }
-
-        setStatus("<strong>Memproses " + list.length + " foto…</strong>", "");
-        var ok = 0;
-        var fail = 0;
-        var chain = Promise.resolve();
-        list.forEach(function (siswa) {
-          chain = chain.then(function () {
-            return faceapi
-              .fetchImage(siswa.fotoWajah)
-              .then(function (img) {
-                return faceapi
-                  .detectSingleFace(img, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.4 }))
-                  .withFaceLandmarks()
-                  .withFaceDescriptor();
-              })
-              .then(function (det) {
-                if (det && det.descriptor) {
-                  refs.push({ siswa: slimSiswa(siswa), descriptor: det.descriptor });
-                  ok++;
-                } else {
-                  fail++;
-                }
-              })
-              .catch(function () {
-                fail++;
-              });
+    function embedRows(rows) {
+      var chain = Promise.resolve();
+      rows.forEach(function (siswa) {
+        chain = chain.then(function () {
+          if (token !== buildRefsToken) return;
+          seen++;
+          if (!refs.length && (seen % 4 === 1 || seen === totalHint)) {
+            setStatus(
+              "<strong>Memproses foto…</strong> " +
+                seen +
+                (totalHint ? " / " + totalHint : ""),
+              ""
+            );
+          }
+          var normalized = Object.assign({}, siswa, {
+            fotoWajah: normalizeFotoSrc(siswa.fotoWajah),
+          });
+          if (!normalized.fotoWajah || normalized.fotoWajah.length < 80 || normalized.aktif === false) {
+            fail++;
+            return;
+          }
+          return embedOne(normalized).then(function (item) {
+            if (token !== buildRefsToken) return;
+            if (item) {
+              localRefs.push(item);
+              ok++;
+            } else {
+              fail++;
+            }
           });
         });
-        return chain.then(function () {
+      });
+      return chain;
+    }
+
+    function pageLoop(page, prefetch) {
+      var req = prefetch || fetchReferensiPage(baseUrl, page, perPage);
+      return req.then(function (parsed) {
+        if (token !== buildRefsToken) return 0;
+        var rows = (parsed && parsed.data) || [];
+        var meta = (parsed && parsed.meta) || {};
+        var last = Number(meta.last_page) || 1;
+        totalHint = Number(meta.total) || totalHint;
+        var nextReq = page < last ? fetchReferensiPage(baseUrl, page + 1, perPage) : null;
+        if (!refs.length) {
+          setStatus(
+            "<strong>Memuat foto referensi…</strong> halaman " + page + " / " + last,
+            ""
+          );
+        }
+        return embedRows(rows).then(function () {
+          if (token !== buildRefsToken) return 0;
+          if (page < last) return pageLoop(page + 1, nextReq);
+          if (!ok) {
+            if (!refs.length) {
+              setStatus(
+                fail
+                  ? "<strong>Foto referensi gagal dibaca.</strong> Coba muat ulang wajah."
+                  : "<strong>Belum ada foto referensi.</strong> Rekam wajah siswa di panel Admin terlebih dahulu.",
+                "warn"
+              );
+            }
+            return refs.length;
+          }
+          refs = localRefs;
           var parts = ["<strong>Referensi siap:</strong> " + ok + " wajah."];
           if (fail) parts.push(" " + fail + " foto gagal dibaca.");
-          setStatus(parts.join(""), ok ? "ok" : "warn");
-          if (ok) {
-            return saveRefsCache(signature, refs).then(function () {
+          setStatus(parts.join(""), "ok");
+          return Promise.resolve(metaSig).then(function (value) {
+            if (token !== buildRefsToken) return ok;
+            var sig = typeof value === "string" ? value : metaSignature(value || []);
+            if (!sig) sig = "pending:" + ok;
+            return saveRefsCache(sig, refs).then(function () {
               return ok;
             });
-          }
-          return ok;
+          });
         });
       });
+    }
+
+    return pageLoop(1, null);
+  }
+
+  function buildRefs(forceReload) {
+    // Kalau sudah jalan, jangan mulai lagi (ini penyebab "300 wajah").
+    if (buildRefsPromise) {
+      if (!forceReload) return buildRefsPromise;
+      buildRefsToken++; // batalkan tulis hasil proses yang sedang jalan
+      return buildRefsPromise.then(function () {
+        return buildRefs(true);
+      });
+    }
+
+    var token = ++buildRefsToken;
+    if (forceReload) refs = [];
+
+    var cacheRead = forceReload
+      ? idbDel(CACHE_KEY).then(function () {
+          return null;
+        })
+      : idbGet(CACHE_KEY).catch(function () {
+          return null;
+        });
+
+    var running = cacheRead.then(function (payload) {
+      if (token !== buildRefsToken) return 0;
+      var cached = forceReload ? [] : payloadToRefs(payload);
+      if (cached.length) {
+        refs = cached;
+        setStatus(
+          "<strong>Referensi siap:</strong> " +
+            cached.length +
+            " wajah. Hadapkan siswa ke kamera.",
+          "ok"
+        );
+      } else if (!refs.length) {
+        setStatus("<strong>Memuat foto referensi…</strong>", "");
+      }
+
+      if (!cached.length) {
+        return rebuildFromPhotos(token, fetchMeta().catch(function () { return []; }));
+      }
+
+      return fetchMeta()
+        .then(function (metaRows) {
+          if (token !== buildRefsToken) return cached.length;
+          if (!metaRows.length) return cached.length;
+          var sig = metaSignature(metaRows);
+          if (cached.length && payload && payload.metaSignature === sig) {
+            return cached.length;
+          }
+          if (cached.length && payload && !payload.metaSignature && cached.length === metaRows.length) {
+            payload.metaSignature = sig;
+            payload.signature = sig;
+            return idbSet(CACHE_KEY, payload)
+              .catch(function () {
+                return false;
+              })
+              .then(function () {
+                return cached.length;
+              });
+          }
+          var job = rebuildFromPhotos(token, sig);
+          if (cached.length) {
+            job.catch(function () {});
+            return cached.length;
+          }
+          return job;
+        })
+        .catch(function (err) {
+          if (cached.length) return cached.length;
+          throw err;
+        });
     });
+
+    buildRefsPromise = running;
+    running.finally(function () {
+      if (buildRefsPromise === running) {
+        buildRefsPromise = null;
+      }
+    });
+
+    return running;
   }
 
   function loadModels() {
@@ -513,23 +667,84 @@
       faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
       faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
       faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
-    ]).then(function () {
-      modelsReady = true;
-    });
+    ])
+      .then(function () {
+        modelsReady = true;
+      })
+      .catch(function (err) {
+        console.error("FacePay model load failed", err);
+        setStatus(
+          "<strong>Gagal memuat model wajah.</strong> Coba muat ulang. Detail: " +
+            escapeHtml((err && err.message) || String(err)),
+          "warn"
+        );
+        throw err;
+      });
   }
 
   function bestMatch(descriptor) {
     var best = null;
     var bestD = Infinity;
+    var secondD = Infinity;
     for (var i = 0; i < refs.length; i++) {
       var d = faceapi.euclideanDistance(descriptor, refs[i].descriptor);
       if (d < bestD) {
+        secondD = bestD;
         bestD = d;
         best = refs[i];
+      } else if (d < secondD) {
+        secondD = d;
       }
     }
-    if (!best || bestD > MATCH_THRESHOLD) return null;
-    return { ref: best, distance: bestD };
+    if (!best) return null;
+    return { ref: best, distance: bestD, secondDistance: secondD };
+  }
+
+  function resetConfirm() {
+    confirmId = "";
+    confirmHits = 0;
+    confirmMiss = 0;
+  }
+
+  function noteFaceMiss() {
+    confirmMiss += 1;
+    if (confirmMiss >= 3) resetConfirm();
+  }
+
+  function studentMatchId(siswa) {
+    var id = String((siswa && siswa.id) || "");
+    if (id) return id;
+    return String((siswa && siswa.nis) || "");
+  }
+
+  /**
+   * Cocok jelas: buka modal di frame ini.
+   * Cocok sedang: orang yang sama harus menang 2 frame berturut-turut.
+   * Dua siswa yang hampir seri tidak dibuka, supaya tidak salah anak.
+   */
+  function acceptMatch(match) {
+    var siswa = (match.ref && match.ref.siswa) || {};
+    var id = studentMatchId(siswa);
+    if (!id || match.distance > MATCH_THRESHOLD) {
+      resetConfirm();
+      return false;
+    }
+    var margin = match.secondDistance === Infinity ? 1 : match.secondDistance - match.distance;
+    if (margin < MARGIN_BLOCK) {
+      resetConfirm();
+      return false;
+    }
+    confirmMiss = 0;
+    if (match.distance <= MATCH_SURE) {
+      resetConfirm();
+      return true;
+    }
+    if (confirmId === id) confirmHits += 1;
+    else {
+      confirmId = id;
+      confirmHits = 1;
+    }
+    return confirmHits >= 2;
   }
 
   function canAnnounce(siswaId) {
@@ -620,7 +835,7 @@
     var hint = $("kantin-hint");
     if (hint) {
       hint.textContent =
-        "Aktifkan kamera dan hadapkan wajah siswa. Setelah cocok, isi nominal di modal lalu bayar.";
+        "Aktifkan kamera dan dekatkan wajah siswa. Kalau cocok, modal bayar terbuka sendiri.";
     }
     // Lanjut deteksi siswa berikutnya
     if (modelsReady && refs.length) {
@@ -636,6 +851,8 @@
     }
 
     modalOpen = true;
+    var modal = $("kantin-pay-modal");
+    if (modal) modal.hidden = false;
     // Matikan kamera agar tidak deteksi ulang saat modal terbuka
     stopCamera();
     setStatus("<strong>Kamera dijeda.</strong> Selesaikan atau batalkan pembayaran di modal.", "");
@@ -648,7 +865,6 @@
       nominal: getNominal() || 1000,
     };
 
-    var modal = $("kantin-pay-modal");
     var namaEl = $("kantin-pay-nama");
     var saldoEl = $("kantin-pay-saldo");
     var conf = $("kantin-pay-confirm");
@@ -716,9 +932,15 @@
       .catch(function (e) {
         if (!pendingPay || pendingPay.nokartu !== nokartu) return;
         if (saldoEl) saldoEl.textContent = "Gagal";
+        var limitElFail = $("kantin-pay-limit");
+        var sisaLimitElFail = $("kantin-pay-sisa-limit");
+        if (limitElFail) limitElFail.textContent = "—";
+        if (sisaLimitElFail) sisaLimitElFail.textContent = "—";
         if (err) {
           err.hidden = false;
-          err.textContent = "Gagal cek saldo. Coba lagi.";
+          err.textContent =
+            (e && e.message) ||
+            "Gagal cek saldo. Pastikan NIS siswa ada di data cashless.";
         }
         if (conf) conf.disabled = true;
       });
@@ -823,40 +1045,119 @@
     }
   }
 
+  function liveOptions() {
+    if (!liveDetectOptions && typeof faceapi !== "undefined") {
+      liveDetectOptions = new faceapi.SsdMobilenetv1Options({ minConfidence: 0.42 });
+    }
+    return liveDetectOptions;
+  }
+
+  function grabFrame(vid) {
+    var vw = vid.videoWidth || 0;
+    var vh = vid.videoHeight || 0;
+    if (!vw || !vh) return null;
+    var maxW = 640;
+    var scale = vw > maxW ? maxW / vw : 1;
+    var w = Math.max(1, Math.round(vw * scale));
+    var h = Math.max(1, Math.round(vh * scale));
+    if (!detectCanvas) {
+      detectCanvas = document.createElement("canvas");
+      detectCtx = detectCanvas.getContext("2d", { willReadFrequently: true });
+    }
+    if (detectCanvas.width !== w) detectCanvas.width = w;
+    if (detectCanvas.height !== h) detectCanvas.height = h;
+    detectCtx.drawImage(vid, 0, 0, w, h);
+    return { canvas: detectCanvas, scale: scale };
+  }
+
+  function videoBox(box, scale) {
+    var s = scale || 1;
+    if (!box || s === 1) return box;
+    return {
+      x: box.x / s,
+      y: box.y / s,
+      width: box.width / s,
+      height: box.height / s,
+    };
+  }
+
+  function scheduleDetect(delay) {
+    if (!detectLoopOn || modalOpen || !stream) return;
+    if (detectTimer) clearTimeout(detectTimer);
+    detectTimer = window.setTimeout(runDetect, delay);
+  }
+
   function runDetect() {
-    if (!stream || busyDetect || !modelsReady || !refs.length || modalOpen) return;
+    if (!detectLoopOn || !stream || modalOpen) return;
+    if (busyDetect || !modelsReady || !refs.length) {
+      scheduleDetect(80);
+      return;
+    }
     var vid = $("kantin-video");
-    if (!vid || vid.readyState < 2) return;
+    if (!vid || vid.readyState < 2) {
+      scheduleDetect(80);
+      return;
+    }
+    var frame = grabFrame(vid);
+    if (!frame) {
+      scheduleDetect(80);
+      return;
+    }
     busyDetect = true;
     faceapi
-      .detectSingleFace(vid, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.45 }))
+      .detectSingleFace(frame.canvas, liveOptions())
       .withFaceLandmarks()
       .withFaceDescriptor()
       .then(function (res) {
         busyDetect = false;
+        if (!detectLoopOn || modalOpen) return;
         if (!res || !res.detection || !res.detection.box) {
+          noteFaceMiss();
           hideFaceTarget();
+          scheduleDetect(40);
           return;
         }
+        var box = videoBox(res.detection.box, frame.scale);
         var matchedNama = null;
-        if (res.descriptor) {
+        var faceRatio = vid.videoWidth ? box.width / vid.videoWidth : 0;
+        if (res.descriptor && faceRatio >= MIN_FACE_RATIO) {
           var m = bestMatch(res.descriptor);
-          if (m) {
-            matchedNama = m.ref.siswa.nama || "Siswa";
-            onMatch(m.ref.siswa);
+          if (m && m.distance <= MATCH_THRESHOLD) {
+            matchedNama = (m.ref.siswa && m.ref.siswa.nama) || "Siswa";
+            if (acceptMatch(m)) onMatch(m.ref.siswa);
+          } else {
+            noteFaceMiss();
+            var now = Date.now();
+            if (m && now - lastLooseStatus > 700) {
+              lastLooseStatus = now;
+              var pct = Math.max(0, Math.round((1 - m.distance) * 100));
+              setStatus(
+                "<strong>Wajah terlihat.</strong> Kemiripan terbaik " +
+                  pct +
+                  "%. Dekatkan wajah dan hadapkan lurus ke kamera.",
+                ""
+              );
+            }
           }
+        } else {
+          noteFaceMiss();
         }
-        updateFaceTarget(vid, res.detection.box, matchedNama);
+        if (!modalOpen) updateFaceTarget(vid, box, matchedNama);
+        if (detectLoopOn && !modalOpen) scheduleDetect(30);
       })
       .catch(function () {
         busyDetect = false;
+        resetConfirm();
         hideFaceTarget();
+        if (detectLoopOn && !modalOpen) scheduleDetect(120);
       });
   }
 
   function stopCamera() {
+    detectLoopOn = false;
+    resetConfirm();
     if (detectTimer) {
-      clearInterval(detectTimer);
+      clearTimeout(detectTimer);
       detectTimer = null;
     }
     var vid = $("kantin-video");
@@ -890,8 +1191,9 @@
   function flipCamera() {
     var vid = $("kantin-video");
     if (!vid || !stream || typeof window.presensiSwitchCamera !== "function") return;
+    detectLoopOn = false;
     if (detectTimer) {
-      clearInterval(detectTimer);
+      clearTimeout(detectTimer);
       detectTimer = null;
     }
     setStatus("<strong>Mengganti kamera…</strong>", "");
@@ -899,7 +1201,8 @@
       .presensiSwitchCamera(vid)
       .then(function (s) {
         stream = s;
-        detectTimer = window.setInterval(runDetect, DETECT_MS);
+        detectLoopOn = true;
+        runDetect();
         syncFlipLabel();
         var label =
           typeof window.presensiFacingLabel === "function"
@@ -927,7 +1230,8 @@
       .presensiOpenWebcam(vid)
       .then(function (s) {
         stream = s;
-        detectTimer = window.setInterval(runDetect, DETECT_MS);
+        detectLoopOn = true;
+        runDetect();
         setStatus(
           typeof cashlessFaceCfg().onMatch === "function"
             ? "<strong>Kamera aktif.</strong> Hadapkan wajah siswa."
@@ -949,6 +1253,9 @@
   }
 
   function bindUi() {
+    if (uiBound) return;
+    uiBound = true;
+
     var lastNominal = 1000;
     try {
       var saved = Number(sessionStorage.getItem("kantin_last_nominal"));
@@ -1036,21 +1343,30 @@
     window.addEventListener("beforeunload", stopCamera);
   }
 
-  var pageReady = false;
-
   function init() {
+    if (initPromise) return initPromise;
     if (!cashlessFaceCfg().referencesUrl) {
       setStatus("<strong>FacePay belum dikonfigurasi.</strong>", "warn");
-      return;
+      return Promise.reject(new Error("not configured"));
     }
-    if (!pageReady) {
-      pageReady = true;
-      bindUi();
-    }
-    if (modelsReady) return Promise.resolve();
-    return loadModels().catch(function () {
-      setStatus("<strong>Gagal memuat model wajah.</strong> Muat ulang halaman.", "warn");
-    });
+    bindUi();
+    initPromise = loadModels()
+      .then(function () {
+        return buildRefs().catch(function (err) {
+          console.error("FacePay references failed", err);
+          setStatus(
+            "<strong>Gagal memuat foto referensi.</strong> " +
+              escapeHtml((err && err.message) || "Cek database FacePay / koneksi server."),
+            "warn"
+          );
+        });
+      })
+      .catch(function (err) {
+        // Pesan sudah di-set di loadModels().
+        initPromise = null;
+        throw err;
+      });
+    return initPromise;
   }
 
   window.CashlessTapBelanjaFace = {
@@ -1095,9 +1411,13 @@
     },
   };
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
+  // Auto-init untuk halaman yang memang butuh (Cek Saldo).
+  // Tap Belanja memanggil init() sendiri saat tab Wajah dibuka.
+  if (!document.getElementById("tab-face-btn")) {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", init);
+    } else {
+      init();
+    }
   }
 })();

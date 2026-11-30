@@ -25,7 +25,7 @@
         </div>
     </div>
     <p class="text-muted small" id="kantin-hint">
-        Aktifkan kamera dan hadapkan wajah siswa. Setelah cocok, isi nominal di modal lalu bayar.
+        Aktifkan kamera dan dekatkan wajah siswa. Kalau cocok, modal bayar terbuka sendiri.
     </p>
 
     <div id="kantin-pay-modal" class="k-modal" hidden role="dialog" aria-modal="true">
