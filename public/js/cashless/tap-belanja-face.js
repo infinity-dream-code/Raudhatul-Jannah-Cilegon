@@ -7,7 +7,10 @@
   var MODEL_URL =
     (window.TAP_BELANJA_FACE && window.TAP_BELANJA_FACE.modelUrl) ||
     "/vendor/face-api/weights";
-  var MATCH_THRESHOLD = 0.48;
+  // Semakin kecil semakin ketat. 0.42 ≈ cocok jelas; di atas itu sering salah orang.
+  var MATCH_THRESHOLD = 0.42;
+  // Jarak runner-up harus lebih jauh dari pemenang, supaya tidak "asal pilih" wajah mirip.
+  var MATCH_MARGIN = 0.05;
   var COOLDOWN_MS = 5000;
   var DETECT_MS = 500;
   var NOMINAL_MIN = 100;
@@ -511,14 +514,19 @@
   function bestMatch(descriptor) {
     var best = null;
     var bestD = Infinity;
+    var secondD = Infinity;
     for (var i = 0; i < refs.length; i++) {
       var d = faceapi.euclideanDistance(descriptor, refs[i].descriptor);
       if (d < bestD) {
+        secondD = bestD;
         bestD = d;
         best = refs[i];
+      } else if (d < secondD) {
+        secondD = d;
       }
     }
     if (!best || bestD > MATCH_THRESHOLD) return null;
+    if (secondD !== Infinity && secondD - bestD < MATCH_MARGIN) return null;
     return { ref: best, distance: bestD };
   }
 
@@ -701,9 +709,15 @@
       .catch(function (e) {
         if (!pendingPay || pendingPay.nokartu !== nokartu) return;
         if (saldoEl) saldoEl.textContent = "Gagal";
+        var limitElFail = $("kantin-pay-limit");
+        var sisaLimitElFail = $("kantin-pay-sisa-limit");
+        if (limitElFail) limitElFail.textContent = "—";
+        if (sisaLimitElFail) sisaLimitElFail.textContent = "—";
         if (err) {
           err.hidden = false;
-          err.textContent = "Gagal cek saldo. Coba lagi.";
+          err.textContent =
+            (e && e.message) ||
+            "Gagal cek saldo. Pastikan NIS siswa ada di data cashless.";
         }
         if (conf) conf.disabled = true;
       });

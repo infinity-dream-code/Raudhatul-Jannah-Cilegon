@@ -120,7 +120,7 @@
                 modelUrl: @json(asset('vendor/face-api/weights')),
             };
         </script>
-        <script src="{{ asset('js/cashless/tap-belanja-face.js') }}?v=20261130a"></script>
+        <script src="{{ asset('js/cashless/tap-belanja-face.js') }}?v=20261130b"></script>
         <script defer>
             document.addEventListener('DOMContentLoaded', function () {
                 var faceTab = document.getElementById('tab-face-btn');
