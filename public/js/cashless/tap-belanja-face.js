@@ -493,10 +493,19 @@
       faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
       faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
       faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
-    ]).then(function () {
-      modelsReady = true;
-      return buildRefs();
-    });
+    ])
+      .then(function () {
+        modelsReady = true;
+      })
+      .catch(function (err) {
+        console.error("FacePay model load failed", err);
+        setStatus(
+          "<strong>Gagal memuat model wajah.</strong> Coba muat ulang. Detail: " +
+            escapeHtml((err && err.message) || String(err)),
+          "warn"
+        );
+        throw err;
+      });
   }
 
   function bestMatch(descriptor) {
@@ -1018,9 +1027,20 @@
       return;
     }
     bindUi();
-    loadModels().catch(function (err) {
-      setStatus("<strong>Gagal memuat model wajah.</strong> Muat ulang halaman.", "warn");
-    });
+    loadModels()
+      .then(function () {
+        return buildRefs().catch(function (err) {
+          console.error("FacePay references failed", err);
+          setStatus(
+            "<strong>Gagal memuat foto referensi.</strong> " +
+              escapeHtml((err && err.message) || "Cek database FacePay / koneksi server."),
+            "warn"
+          );
+        });
+      })
+      .catch(function () {
+        // Pesan sudah di-set di loadModels().
+      });
   }
 
   window.CashlessTapBelanjaFace = {

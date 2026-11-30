@@ -377,7 +377,7 @@
                 },
             };
         </script>
-        <script src="{{ asset('js/cashless/tap-belanja-face.js') }}?v=20261013c"></script>
+        <script src="{{ asset('js/cashless/tap-belanja-face.js') }}?v=20261130a"></script>
         <script>
             document.addEventListener('DOMContentLoaded', function () {
                 var nextBtn = document.getElementById('cek-saldo-face-next');
