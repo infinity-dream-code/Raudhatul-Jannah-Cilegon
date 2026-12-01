@@ -69,7 +69,7 @@
   function setStatus(html, kind) {
     var el = $("opsi2-status");
     if (!el) return;
-    el.className = "k-status mb-2" + (kind ? " k-status--" + kind : "");
+    el.className = "opsi2-status" + (kind === "warn" ? " is-warn" : "");
     el.innerHTML = html;
   }
 
@@ -502,28 +502,23 @@
     if (!items || !items.length) {
       box._items = [];
       box.innerHTML =
-        '<div class="list-group-item text-muted">' +
+        '<div class="opsi2-list-empty">' +
         escapeHtml(emptyNote || "Belum ada wajah yang cukup mirip.") +
         "</div>";
       return;
     }
     box.innerHTML = items
       .map(function (item, idx) {
-        var badgeStyle =
-          item.percent >= 80
-            ? "background:#dcfce7;color:#166534;font-size:0.95rem;"
-            : "background:#f1f5f9;color:#475569;font-size:0.95rem;";
+        var tone = item.percent >= 80 ? " is-strong" : "";
         return (
-          '<button type="button" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center" data-idx="' +
+          '<button type="button" class="opsi2-match" data-idx="' +
           idx +
-          '">' +
-          "<span><strong>" +
+          '"><span class="opsi2-match__meta"><strong>' +
           escapeHtml(item.siswa.nama || "Siswa") +
-          '</strong><br><small class="text-muted">NIS ' +
+          "</strong><small>NIS " +
           escapeHtml(item.siswa.nis || "-") +
-          "</small></span>" +
-          '<span class="badge rounded-pill" style="' +
-          badgeStyle +
+          '</small></span><span class="opsi2-match__pct' +
+          tone +
           '">' +
           item.percent +
           "%</span></button>"

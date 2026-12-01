@@ -1,71 +1,67 @@
 <div class="cashless-face-wrap opsi2-app">
     @unless($faceDbReady ?? false)
-        <div class="alert alert-warning">
+        <div class="alert alert-warning mb-2">
             Layanan FacePay sementara tidak tersedia. Hubungi admin ICT.
         </div>
     @endunless
 
-    <div class="opsi2-toolbar">
-        <button type="button" class="btn btn-success btn-sm" id="opsi2-cam-start">Aktifkan kamera</button>
-        <button type="button" class="btn btn-outline-secondary btn-sm" id="opsi2-cam-stop" hidden>Hentikan</button>
-        <button type="button" class="btn btn-outline-secondary btn-sm" id="opsi2-cam-flip" hidden>Ganti kamera</button>
-        <button type="button" class="btn btn-outline-primary btn-sm" id="opsi2-reload">Segarkan data</button>
-    </div>
-
-    <div id="opsi2-status" class="k-status mb-2" role="status">Kamera langsung menyala. Kemiripan memakai model yang sama dengan tab Wajah.</div>
-
-    <div class="row g-3">
-        <div class="col-lg-7">
-            <div class="k-stage" id="opsi2-video-wrap">
-                <video id="opsi2-video" playsinline webkit-playsinline autoplay muted></video>
-            </div>
-            <p class="text-muted small mt-2 mb-0 opsi2-note">
-                Kemiripan memakai model yang sama dengan tab Wajah. Foto hanya diambil untuk siswa yang angkanya belum tersimpan.
-                Hasil scan menampilkan beberapa anak yang paling mirip, masing-masing satu kali.
-                Daftar tidak berubah-ubah supaya mudah dipilih, lalu admin yang menekan untuk bayar.
-            </p>
+    <div class="opsi2-shell">
+        <div class="opsi2-toolbar" role="toolbar" aria-label="Kontrol kamera">
+            <button type="button" class="btn btn-success" id="opsi2-cam-start">Aktifkan</button>
+            <button type="button" class="btn btn-outline-secondary" id="opsi2-cam-stop" hidden>Hentikan</button>
+            <button type="button" class="btn btn-outline-secondary" id="opsi2-cam-flip" hidden>Ganti</button>
+            <button type="button" class="btn btn-outline-primary" id="opsi2-reload">Segarkan</button>
         </div>
-        <div class="col-lg-5">
-            <div class="card">
-                <div class="card-header fw-semibold">Wajah mirip</div>
-                <div id="opsi2-list" class="list-group list-group-flush">
-                    <div class="list-group-item text-muted">Arahkan wajah ke kamera.</div>
-                </div>
-                <div class="card-body border-top py-3">
-                    <button type="button" class="btn btn-outline-primary w-100" id="opsi2-rescan">Cari kemiripan lagi</button>
-                </div>
-            </div>
 
-            <div id="opsi2-pay" class="card mt-3" hidden>
-                <div class="card-body">
-                    <h5 class="card-title mb-3">Bayar kantin</h5>
-                    <dl class="row mb-3">
-                        <dt class="col-5">Nama</dt>
-                        <dd class="col-7" id="opsi2-nama">—</dd>
-                        <dt class="col-5">Saldo</dt>
-                        <dd class="col-7" id="opsi2-saldo">—</dd>
-                        <dt class="col-5">Limit harian</dt>
-                        <dd class="col-7" id="opsi2-limit">—</dd>
-                        <dt class="col-5">Sisa limit</dt>
-                        <dd class="col-7" id="opsi2-sisa-limit">—</dd>
-                        <dt class="col-5">Sisa setelah potong</dt>
-                        <dd class="col-7" id="opsi2-sisa">—</dd>
+        <div id="opsi2-status" class="opsi2-status" role="status">Kamera langsung menyala. Kemiripan memakai model yang sama dengan tab Wajah.</div>
+
+        <div class="opsi2-layout">
+            <section class="opsi2-camera-panel">
+                <div class="k-stage" id="opsi2-video-wrap">
+                    <video id="opsi2-video" playsinline webkit-playsinline autoplay muted></video>
+                </div>
+                <p class="text-muted small mt-2 mb-0 opsi2-note">
+                    Kemiripan memakai model yang sama dengan tab Wajah. Foto hanya diambil untuk siswa yang angkanya belum tersimpan.
+                    Hasil scan menampilkan beberapa anak yang paling mirip, masing-masing satu kali.
+                    Daftar tidak berubah-ubah supaya mudah dipilih, lalu admin yang menekan untuk bayar.
+                </p>
+            </section>
+
+            <section class="opsi2-result-panel">
+                <div class="opsi2-result-card">
+                    <div class="opsi2-result-head">
+                        <strong>Wajah mirip</strong>
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="opsi2-rescan">Cari lagi</button>
+                    </div>
+                    <div id="opsi2-list" class="opsi2-list">
+                        <div class="opsi2-list-empty">Arahkan wajah ke kamera.</div>
+                    </div>
+                </div>
+
+                <div id="opsi2-pay" class="opsi2-pay-card" hidden>
+                    <h5 class="opsi2-pay-title">Bayar kantin</h5>
+                    <dl class="opsi2-pay-meta">
+                        <div><dt>Nama</dt><dd id="opsi2-nama">—</dd></div>
+                        <div><dt>Saldo</dt><dd id="opsi2-saldo">—</dd></div>
+                        <div><dt>Limit harian</dt><dd id="opsi2-limit">—</dd></div>
+                        <div><dt>Sisa limit</dt><dd id="opsi2-sisa-limit">—</dd></div>
+                        <div><dt>Sisa setelah potong</dt><dd id="opsi2-sisa">—</dd></div>
                     </dl>
-                    <div class="mb-3">
+                    <div class="mb-2">
                         <label class="form-label" for="opsi2-nominal">Nominal (Rp)</label>
                         <input type="number" id="opsi2-nominal" class="form-control" min="100" step="100" value="1000">
                     </div>
-                    <div class="mb-3">
+                    <div class="mb-2">
                         <label class="form-label" for="opsi2-keterangan">Keterangan</label>
                         <input type="text" id="opsi2-keterangan" class="form-control" maxlength="50" placeholder="Opsional, max 50 karakter" autocomplete="off">
                     </div>
-                    <p id="opsi2-error" class="text-danger small" hidden></p>
-                    <div class="d-flex gap-2 justify-content-end opsi2-pay-actions">
+                    <p id="opsi2-error" class="text-danger small mb-2" hidden></p>
+                    <div class="opsi2-pay-actions">
                         <button type="button" class="btn btn-outline-secondary" id="opsi2-cancel">Batal</button>
                         <button type="button" class="btn btn-primary" id="opsi2-confirm" disabled>Potong saldo</button>
                     </div>
                 </div>
-            </div>
+            </section>
         </div>
     </div>
 </div>
