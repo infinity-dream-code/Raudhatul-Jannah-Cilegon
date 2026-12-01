@@ -12,11 +12,17 @@
         .cashless-face-wrap .k-stage { position: relative; }
         .cashless-face-wrap .k-stage__overlay { position: absolute; inset: 0; pointer-events: none; }
         .cashless-face-wrap .k-target { position: absolute; border: 2px solid #22c55e; border-radius: 8px; box-sizing: border-box; }
+        .tap-belanja-page {
+            width: 100%;
+            max-width: 1320px;
+            margin: 0 auto;
+            padding: 1rem 0.75rem 1.5rem;
+        }
         .opsi2-toolbar {
             display: grid;
             grid-template-columns: repeat(4, max-content);
             gap: 0.5rem;
-            margin-bottom: 0.75rem;
+            margin-bottom: 0.5rem;
         }
         .opsi2-toolbar .btn { min-height: 40px; }
         .opsi2-app .k-stage {
@@ -39,31 +45,99 @@
             padding-bottom: 0.85rem;
         }
         @media (max-width: 991.98px) {
-            .tap-belanja-page { padding-top: 0.25rem !important; padding-bottom: 0.5rem !important; }
-            .tap-belanja-page .page-heading { font-size: 1.15rem; margin-bottom: 0.6rem !important; }
+            body.tap-belanja-dense .layout-navbar.container-xxl {
+                margin-left: 0 !important;
+                margin-right: 0 !important;
+                max-width: none !important;
+                border-radius: 0 !important;
+            }
+            body.tap-belanja-dense .layout-page {
+                padding-left: 0 !important;
+                padding-right: 0 !important;
+            }
+            body.tap-belanja-dense .content-wrapper > .container-p-y,
+            body.tap-belanja-dense .content-wrapper > .container-fluid {
+                padding: 0 !important;
+            }
+            body.tap-belanja-dense .content-footer {
+                display: none !important;
+            }
+            .tap-belanja-page {
+                max-width: none !important;
+                width: 100% !important;
+                padding: 0.35rem 0.5rem 0.75rem !important;
+                margin: 0 !important;
+            }
+            .tap-belanja-page .page-heading {
+                font-size: 1.05rem;
+                margin-bottom: 0.35rem !important;
+            }
             .tap-belanja-page .tap-tabs {
                 flex-wrap: nowrap;
                 overflow-x: auto;
-                gap: 0.35rem;
-                margin-bottom: 0.75rem !important;
-                padding-bottom: 0.15rem;
+                gap: 0.25rem;
+                margin-bottom: 0.45rem !important;
+                padding-bottom: 0;
             }
-            .tap-belanja-page .tap-tabs .nav-link { white-space: nowrap; }
-            .opsi2-toolbar { grid-template-columns: 1fr 1fr; }
-            .opsi2-toolbar .btn { width: 100%; }
+            .tap-belanja-page .tap-tabs .nav-link {
+                white-space: nowrap;
+                padding: 0.4rem 0.7rem;
+                font-size: 0.82rem;
+            }
+            .opsi2-app .k-status {
+                margin: 0.35rem 0 0.45rem;
+                padding: 0.45rem 0.65rem;
+                font-size: 0.82rem;
+            }
+            .opsi2-toolbar {
+                grid-template-columns: 1fr 1fr;
+                gap: 0.35rem;
+                margin-bottom: 0.35rem;
+            }
+            .opsi2-toolbar .btn {
+                width: 100%;
+                min-height: 38px;
+                padding: 0.35rem 0.5rem;
+                font-size: 0.82rem;
+            }
             .opsi2-toolbar .btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
+            .opsi2-app .row.g-3 {
+                --bs-gutter-x: 0;
+                --bs-gutter-y: 0.5rem;
+                margin: 0;
+            }
+            .opsi2-app .row.g-3 > [class*="col-"] {
+                padding-left: 0;
+                padding-right: 0;
+            }
             .opsi2-app .k-stage {
                 aspect-ratio: auto;
-                height: 46vh;
-                min-height: 240px;
-                max-height: 460px;
+                width: 100%;
+                height: min(58vh, 520px);
+                min-height: 280px;
+                max-height: none;
+                border-radius: 12px;
+                margin: 0;
             }
             .opsi2-app .k-stage video {
                 width: 100% !important;
                 height: 100% !important;
                 min-height: 0 !important;
                 max-height: none !important;
-                border-radius: 0;
+                border-radius: 12px;
+            }
+            .opsi2-app .card {
+                margin: 0;
+                border-radius: 12px;
+            }
+            .opsi2-app .card-header {
+                padding: 0.55rem 0.75rem;
+            }
+            .opsi2-app #opsi2-list .list-group-item {
+                padding: 0.7rem 0.75rem;
+            }
+            .opsi2-app .card-body.border-top {
+                padding: 0.65rem 0.75rem !important;
             }
             .opsi2-app .opsi2-note { display: none; }
             .opsi2-app .opsi2-pay-actions { display: grid !important; grid-template-columns: 1fr 1fr; }
@@ -73,7 +147,8 @@
 @endsection
 
 @section('content')
-    <div class="container-xxl py-4 tap-belanja-page">
+    <script>document.body.classList.add('tap-belanja-dense');</script>
+    <div class="tap-belanja-page">
         <h3 class="page-heading fw-bold mb-3">{{ $mainTitle ?? $title ?? 'Tap Belanja' }}</h3>
 
         <ul class="nav nav-pills mb-4 tap-tabs" role="tablist">
