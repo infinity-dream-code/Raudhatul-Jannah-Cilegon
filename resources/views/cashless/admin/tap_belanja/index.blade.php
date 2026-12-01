@@ -12,38 +12,71 @@
         .cashless-face-wrap .k-stage { position: relative; }
         .cashless-face-wrap .k-stage__overlay { position: absolute; inset: 0; pointer-events: none; }
         .cashless-face-wrap .k-target { position: absolute; border: 2px solid #22c55e; border-radius: 8px; box-sizing: border-box; }
-        .opsi2-app .k-stage { max-width: 720px; }
+        .opsi2-toolbar {
+            display: grid;
+            grid-template-columns: repeat(4, max-content);
+            gap: 0.5rem;
+            margin-bottom: 0.75rem;
+        }
+        .opsi2-toolbar .btn { min-height: 40px; }
+        .opsi2-app .k-stage {
+            width: 100%;
+            max-width: none;
+            aspect-ratio: 16 / 10;
+            min-height: 360px;
+            border-radius: 16px;
+        }
         .opsi2-app .k-stage video {
             width: 100%;
-            max-height: 420px;
+            height: 100%;
+            max-height: none;
             object-fit: cover;
             background: #000;
-            border-radius: 12px;
             display: block;
         }
-        @media (max-width: 767.98px) {
-            .cashless-face-wrap .k-stage video,
-            .cashless-face-wrap .k-stage__video {
+        .opsi2-app #opsi2-list .list-group-item {
+            padding-top: 0.85rem;
+            padding-bottom: 0.85rem;
+        }
+        @media (max-width: 991.98px) {
+            .tap-belanja-page { padding-top: 0.25rem !important; padding-bottom: 0.5rem !important; }
+            .tap-belanja-page .page-heading { font-size: 1.15rem; margin-bottom: 0.6rem !important; }
+            .tap-belanja-page .tap-tabs {
+                flex-wrap: nowrap;
+                overflow-x: auto;
+                gap: 0.35rem;
+                margin-bottom: 0.75rem !important;
+                padding-bottom: 0.15rem;
+            }
+            .tap-belanja-page .tap-tabs .nav-link { white-space: nowrap; }
+            .opsi2-toolbar { grid-template-columns: 1fr 1fr; }
+            .opsi2-toolbar .btn { width: 100%; }
+            .opsi2-toolbar .btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
+            .opsi2-app .k-stage {
+                aspect-ratio: auto;
+                height: 46vh;
+                min-height: 240px;
+                max-height: 460px;
+            }
+            .opsi2-app .k-stage video {
                 width: 100% !important;
+                height: 100% !important;
                 min-height: 0 !important;
-                height: 210px;
-                max-height: 34vh;
-                object-fit: cover;
+                max-height: none !important;
+                border-radius: 0;
             }
             .opsi2-app .opsi2-note { display: none; }
-            .opsi2-app #opsi2-list .list-group-item {
-                padding-top: 0.9rem;
-                padding-bottom: 0.9rem;
-            }
+            .opsi2-app .opsi2-pay-actions { display: grid !important; grid-template-columns: 1fr 1fr; }
+            .opsi2-app .opsi2-pay-actions .btn { width: 100%; }
         }
     </style>
 @endsection
 
 @section('content')
-    <div class="container-xxl py-4">
+    <div class="container-xxl py-4 tap-belanja-page">
         <h3 class="page-heading fw-bold mb-3">{{ $mainTitle ?? $title ?? 'Tap Belanja' }}</h3>
 
-        <ul class="nav nav-pills mb-4" role="tablist">
+        <ul class="nav nav-pills mb-4 tap-tabs" role="tablist">
             <li class="nav-item">
                 <button class="nav-link active" id="tab-rfid-btn" data-bs-toggle="pill" data-bs-target="#tab-rfid" type="button" role="tab">RFID / Tap kartu</button>
             </li>
@@ -158,7 +191,7 @@
             };
         </script>
         <script src="{{ asset('js/cashless/tap-belanja-face.js') }}?v=20261130q"></script>
-        <script src="{{ asset('js/cashless/tap-belanja-face-opsi2.js') }}?v=20261201a"></script>
+        <script src="{{ asset('js/cashless/tap-belanja-face-opsi2.js') }}?v=20261201b"></script>
         <script defer>
             document.addEventListener('DOMContentLoaded', function () {
                 var faceTab = document.getElementById('tab-face-btn');

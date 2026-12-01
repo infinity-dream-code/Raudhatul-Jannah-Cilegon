@@ -121,12 +121,17 @@ class FaceStudentRepository
     {
         $this->ensureEmbeddingColumn();
         $this->ensureEmbeddingHashColumn();
+        $this->ensureFaceApiColumn();
+        Cache::forget($this->faceApiCacheKey());
         $conn = DB::connection($this->connectionName());
 
         $conn->statement(
             "UPDATE siswa
-                SET embedding_human = NULL, embedding_foto_hash = NULL
-              WHERE embedding_human IS NOT NULL AND embedding_human <> ''
+                SET embedding_human = NULL, embedding_faceapi = NULL, embedding_foto_hash = NULL
+              WHERE (
+                    (embedding_human IS NOT NULL AND embedding_human <> '')
+                    OR (embedding_faceapi IS NOT NULL AND embedding_faceapi <> '')
+                  )
                 AND (foto_wajah IS NULL OR CHAR_LENGTH(foto_wajah) <= 30)"
         );
 
@@ -137,14 +142,17 @@ class FaceStudentRepository
         $conn->statement(
             "UPDATE siswa
                 SET embedding_foto_hash = MD5(foto_wajah)
-              WHERE embedding_human IS NOT NULL AND embedding_human <> ''
-                AND foto_wajah IS NOT NULL AND CHAR_LENGTH(foto_wajah) > 30
-                AND (embedding_foto_hash IS NULL OR embedding_foto_hash = '')"
+              WHERE foto_wajah IS NOT NULL AND CHAR_LENGTH(foto_wajah) > 30
+                AND (embedding_foto_hash IS NULL OR embedding_foto_hash = '')
+                AND (
+                    (embedding_human IS NOT NULL AND embedding_human <> '')
+                    OR (embedding_faceapi IS NOT NULL AND embedding_faceapi <> '')
+                )"
         );
 
         $conn->statement(
             "UPDATE siswa
-                SET embedding_human = NULL, embedding_foto_hash = NULL
+                SET embedding_human = NULL, embedding_faceapi = NULL, embedding_foto_hash = NULL
               WHERE embedding_foto_hash IS NOT NULL AND embedding_foto_hash <> ''
                 AND foto_wajah IS NOT NULL AND CHAR_LENGTH(foto_wajah) > 30
                 AND embedding_foto_hash <> MD5(foto_wajah)"
@@ -282,6 +290,7 @@ class FaceStudentRepository
     public function saveFaceApiDescriptors(array $items): int
     {
         $this->ensureFaceApiColumn();
+        $this->ensureEmbeddingHashColumn();
         $saved = 0;
         $conn = DB::connection($this->connectionName());
 
@@ -299,6 +308,7 @@ class FaceStudentRepository
                 ->whereRaw('CHAR_LENGTH(foto_wajah) > 30')
                 ->update([
                     'embedding_faceapi' => json_encode($descriptor),
+                    'embedding_foto_hash' => DB::raw('MD5(foto_wajah)'),
                 ]);
         }
 
@@ -318,6 +328,81 @@ class FaceStudentRepository
     public function faceApiReadyCount(): int
     {
         return count($this->cachedFaceApiRows());
+    }
+
+    /**
+     * Descriptor face-api yang sudah tersimpan. Tidak mengirim foto.
+     *
+     * @return list<array{id: string, nis: string, nama: string, descriptor: list<float>}>
+     */
+    public function listFaceApiDescriptors(): array
+    {
+        $this->syncEmbeddingsWithPhotos();
+
+        $out = [];
+        foreach ($this->cachedFaceApiRows() as $row) {
+            $out[] = [
+                'id' => $row['id'],
+                'nis' => $row['nis'],
+                'nama' => $row['nama'],
+                'descriptor' => $row['descriptor'],
+            ];
+        }
+
+        return $out;
+    }
+
+    public function countMissingFaceApi(): int
+    {
+        $this->ensureFaceApiColumn();
+
+        return (int) DB::connection($this->connectionName())
+            ->table('siswa')
+            ->where('aktif', 1)
+            ->whereNotNull('foto_wajah')
+            ->whereRaw('CHAR_LENGTH(foto_wajah) > 30')
+            ->where(function ($query) {
+                $query->whereNull('embedding_faceapi')->orWhere('embedding_faceapi', '');
+            })
+            ->count();
+    }
+
+    /**
+     * Foto siswa yang belum punya descriptor face-api. Pendaftaran terbaru didahulukan.
+     *
+     * @return array{total: int, data: list<array{id: string, nis: string, nama: string, fotoWajah: string}>}
+     */
+    public function listMissingFaceApi(int $page, int $perPage): array
+    {
+        $this->ensureFaceApiColumn();
+        $perPage = max(1, min(4, $perPage));
+        $page = max(1, $page);
+        $conn = DB::connection($this->connectionName());
+        $base = $conn->table('siswa')
+            ->where('aktif', 1)
+            ->whereNotNull('foto_wajah')
+            ->whereRaw('CHAR_LENGTH(foto_wajah) > 30')
+            ->where(function ($query) {
+                $query->whereNull('embedding_faceapi')->orWhere('embedding_faceapi', '');
+            });
+
+        $total = (int) (clone $base)->count();
+        $rows = (clone $base)
+            ->orderByDesc('id')
+            ->forPage($page, $perPage)
+            ->get(['id', 'nis', 'nama', 'foto_wajah']);
+
+        $data = [];
+        foreach ($rows as $row) {
+            $data[] = [
+                'id' => (string) ($row->id ?? ''),
+                'nis' => (string) ($row->nis ?? ''),
+                'nama' => (string) ($row->nama ?? ''),
+                'fotoWajah' => (string) ($row->foto_wajah ?? ''),
+            ];
+        }
+
+        return ['total' => $total, 'data' => $data];
     }
 
     public function matchFaceApi(array $descriptor, int $limit = 4, int $minPercent = 25): array
@@ -384,6 +469,8 @@ class FaceStudentRepository
             ->where('aktif', 1)
             ->whereNotNull('embedding_faceapi')
             ->where('embedding_faceapi', '!=', '')
+            ->whereNotNull('foto_wajah')
+            ->whereRaw('CHAR_LENGTH(foto_wajah) > 30')
             ->orderBy('nama')
             ->orderBy('nis')
             ->get(['id', 'nis', 'nama', 'embedding_faceapi']);

@@ -60,6 +60,34 @@ class TapBelanjaController extends Controller
             }
         }
 
+        if ($request->boolean('missing')) {
+            $page = max(1, (int) $request->query('page', 1));
+            $perPage = max(1, min(4, (int) $request->query('per_page', 2)));
+
+            try {
+                @ini_set('memory_limit', '512M');
+                $result = $faceRepo->listMissingFaceApi($page, $perPage);
+
+                return response()->json([
+                    'ok' => true,
+                    'data' => $result['data'],
+                    'meta' => [
+                        'page' => $page,
+                        'per_page' => $perPage,
+                        'total' => $result['total'],
+                        'last_page' => max(1, (int) ceil($result['total'] / max(1, $perPage))),
+                    ],
+                ]);
+            } catch (\Throwable $e) {
+                Log::error('faceReferences missing failed', ['message' => $e->getMessage()]);
+
+                return response()->json([
+                    'ok' => false,
+                    'error' => 'Gagal memuat foto yang belum punya descriptor.',
+                ], 500);
+            }
+        }
+
         $page = max(1, (int) $request->query('page', 1));
         $perPage = max(5, min(50, (int) $request->query('per_page', 20)));
 
@@ -160,9 +188,13 @@ class TapBelanjaController extends Controller
         }
 
         try {
+            $rows = $faceRepo->listFaceApiDescriptors();
+
             return response()->json([
                 'ok' => true,
-                'ready' => $faceRepo->faceApiReadyCount(),
+                'ready' => count($rows),
+                'missing' => $faceRepo->countMissingFaceApi(),
+                'data' => $rows,
             ]);
         } catch (\Throwable $e) {
             Log::error('faceDescriptorStatus failed', ['message' => $e->getMessage()]);

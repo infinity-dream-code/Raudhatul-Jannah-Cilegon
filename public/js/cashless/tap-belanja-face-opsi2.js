@@ -1,16 +1,18 @@
 /**
  * Scan wajah opsi 2.
- * Data pembanding sudah tersimpan di database. Foto siswa tidak diunduh.
- * Kamera hanya mengubah beberapa frame menjadi angka, lalu dibandingkan ke data itu.
+ * Kamera memakai model face-api yang sama dengan tab Wajah.
+ * Angka pembanding dibaca dari database. Foto hanya diunduh untuk siswa yang angkanya belum ada.
  */
 (function () {
   "use strict";
 
   var MAX_LIST = 4;
   var DETECT_GAP_MS = 40;
-  var CONFIRM_FRAMES = 3;
-  var MIN_PERCENT = 50;
-  var RAW_KEEP = 0.6;
+  var CONFIRM_FRAMES = 2;
+  var MIN_PERCENT = 30;
+  var MATCH_DISTANCE = 0.55;
+  var SURE_DISTANCE = 0.46;
+  var MATCH_MARGIN = 0.02;
   var STREAK_MISSES = 2;
   var HOLD_MISSES = 4;
   var NOMINAL_MIN = 100;
@@ -31,6 +33,7 @@
   var liveOptions = null;
   var dbRefs = [];
   var compareMode = "pending";
+  var filling = false;
   var humanFrame = null;
   var humanReady = null;
   var humanQueue = Object.create(null);
@@ -149,12 +152,15 @@
 
   function paintStatus() {
     if (payOpen || listLocked) return;
-    if (compareMode !== "human") {
-      setStatus("<strong>Kamera aktif.</strong> Membaca data wajah dari database.", "");
+    if (compareMode !== "face") {
+      setStatus("<strong>Kamera aktif.</strong> Menyiapkan wajah yang baru didaftarkan.", "");
       return;
     }
     setStatus(
-      "<strong>Kamera aktif.</strong> " + dbRefs.length + " wajah dari database siap dibandingkan.",
+      "<strong>Kamera aktif.</strong> " +
+        dbRefs.length +
+        " wajah siap dibandingkan." +
+        (filling ? " Wajah yang baru didaftarkan sedang ditambahkan." : ""),
       "ok"
     );
   }
@@ -184,24 +190,40 @@
     return narrowScreen() ? 2 : CONFIRM_FRAMES;
   }
 
-  function percentFromRaw(raw) {
-    var score = 1 / (1 + Math.exp(-40 * (raw - 0.66)));
+  function euclidean(a, b) {
+    var n = 128;
+    if (!a || !b || a.length < n || b.length < n) return 99;
+    var sum = 0;
+    for (var i = 0; i < n; i++) {
+      var delta = +a[i] - +b[i];
+      sum += delta * delta;
+    }
+    return Math.sqrt(sum);
+  }
+
+  function percentFromDistance(distance) {
+    var score = 1 / (1 + Math.exp(28 * (distance - 0.52)));
     var percent = Math.round(score * 100);
     if (percent < 0) percent = 0;
     if (percent > 99) percent = 99;
     return percent;
   }
 
-  function rankDb(embedding) {
+  function rankDb(descriptor) {
     var best = Object.create(null);
     for (var i = 0; i < dbRefs.length; i++) {
       var siswa = dbRefs[i].siswa || {};
       var key = personKey(siswa);
       if (!key) continue;
-      var raw = cosine(embedding, dbRefs[i].descriptor);
-      if (raw < RAW_KEEP) continue;
-      if (!best[key] || raw > best[key].raw) {
-        best[key] = { siswa: siswa, percent: percentFromRaw(raw), raw: raw };
+      var distance = euclidean(descriptor, dbRefs[i].descriptor);
+      if (distance > MATCH_DISTANCE) continue;
+      if (!best[key] || distance < best[key].distance) {
+        best[key] = {
+          siswa: siswa,
+          distance: distance,
+          percent: percentFromDistance(distance),
+          raw: distance,
+        };
       }
     }
     var scored = [];
@@ -209,7 +231,7 @@
       if (Object.prototype.hasOwnProperty.call(best, name)) scored.push(best[name]);
     }
     scored.sort(function (a, b) {
-      return b.percent - a.percent;
+      return a.distance - b.distance;
     });
     return scored.slice(0, MAX_LIST);
   }
@@ -351,14 +373,23 @@
       streakScore[key].sum += items[i].raw;
       streakScore[key].n += 1;
     }
+    var topMargin = items.length > 1 ? items[1].distance - items[0].distance : 1;
+    if (items[0].distance <= SURE_DISTANCE && topMargin >= MATCH_MARGIN) {
+      var sure = [];
+      for (var u = 0; u < items.length; u++) {
+        if (items[u].percent >= MIN_PERCENT) sure.push(items[u]);
+      }
+      if (sure.length) return { items: sure };
+    }
     if (streakHits < needed) return { pending: streakHits };
     var averaged = [];
     for (var name in streakScore) {
       if (!Object.prototype.hasOwnProperty.call(streakScore, name)) continue;
       var row = streakScore[name];
-      var percent = percentFromRaw(row.sum / row.n);
-      if (percent < MIN_PERCENT) continue;
-      averaged.push({ siswa: row.siswa, percent: percent });
+      var distance = row.sum / row.n;
+      var percent = percentFromDistance(distance);
+      if (distance > MATCH_DISTANCE || percent < MIN_PERCENT) continue;
+      averaged.push({ siswa: row.siswa, distance: distance, percent: percent });
     }
     if (!averaged.length) {
       resetStreak();
@@ -557,31 +588,37 @@
     var vw = vid.videoWidth || 0;
     var vh = vid.videoHeight || 0;
     if (!vw || !vh) return null;
-    var sx = 0;
-    var sy = 0;
-    var sw = vw;
-    var sh = vh;
-    if (narrowScreen() && vh > vw * 1.05) {
-      var side = vw;
-      sy = Math.max(0, Math.round(vh * 0.08));
-      if (sy + side > vh) sy = Math.max(0, vh - side);
-      sw = side;
-      sh = side;
-    }
-    var maxW = narrowScreen() ? 480 : 640;
-    var scale = sw > maxW ? maxW / sw : 1;
-    var w = Math.max(1, Math.round(sw * scale));
-    var h = Math.max(1, Math.round(sh * scale));
+    var maxW = 640;
+    var scale = vw > maxW ? maxW / vw : 1;
+    var w = Math.max(1, Math.round(vw * scale));
+    var h = Math.max(1, Math.round(vh * scale));
     if (!snapCanvas) snapCanvas = document.createElement("canvas");
     if (snapCanvas.width !== w) snapCanvas.width = w;
     if (snapCanvas.height !== h) snapCanvas.height = h;
-    snapCanvas.getContext("2d", { willReadFrequently: true }).drawImage(vid, sx, sy, sw, sh, 0, 0, w, h);
+    snapCanvas.getContext("2d", { willReadFrequently: true }).drawImage(vid, 0, 0, w, h);
     return snapCanvas;
+  }
+
+  function detectDescriptor(vid) {
+    if (typeof faceapi === "undefined" || !modelsReady) return Promise.resolve(null);
+    var frame = grabFrame(vid);
+    if (!frame) return Promise.resolve(null);
+    if (!liveOptions) liveOptions = new faceapi.SsdMobilenetv1Options({ minConfidence: 0.42 });
+    return faceapi
+      .detectSingleFace(frame, liveOptions)
+      .withFaceLandmarks()
+      .withFaceDescriptor()
+      .then(function (res) {
+        if (!res || !res.descriptor || res.descriptor.length < 128) return null;
+        var box = res.detection && res.detection.box;
+        if (box && frame.width && box.width / frame.width < 0.08) return null;
+        return res.descriptor;
+      });
   }
 
   function runDetect() {
     if (!detectLoopOn || !stream || payOpen) return;
-    if (busyDetect || compareMode !== "human" || !humanFrame) {
+    if (busyDetect || compareMode !== "face" || !modelsReady) {
       scheduleDetect(200);
       return;
     }
@@ -591,11 +628,11 @@
       return;
     }
     busyDetect = true;
-    embedCamera(vid)
+    detectDescriptor(vid)
       .then(function (embedding) {
         busyDetect = false;
         if (!detectLoopOn || payOpen) return;
-        if (!embedding || embedding.length < 32) {
+        if (!embedding || embedding.length < 128) {
           if (listLocked) {
             missStreak++;
             if (missStreak >= HOLD_MISSES) {
@@ -686,7 +723,7 @@
     pending = null;
     var card = $("opsi2-pay");
     if (card) card.hidden = true;
-    if (compareMode === "human" && stream) {
+    if (compareMode === "face" && stream) {
       detectLoopOn = true;
       scheduleDetect(DETECT_GAP_MS);
     }
@@ -786,18 +823,165 @@
       });
   }
 
+  function normalizeFotoSrc(foto) {
+    if (foto == null) return "";
+    var s = String(foto).trim();
+    if (!s) return "";
+    if (s.indexOf("data:") === 0) return s;
+    if (s.indexOf("/9j/") === 0) return "data:image/jpeg;base64," + s;
+    if (s.indexOf("iVBOR") === 0) return "data:image/png;base64," + s;
+    return s;
+  }
+
+  function ensureFaceModels() {
+    if (modelsReady && typeof faceapi !== "undefined") return Promise.resolve();
+    var api = facePay();
+    if (!api || !api.ensureModels) return Promise.reject(new Error("Model wajah belum dimuat"));
+    return api.ensureModels().then(function () {
+      modelsReady = true;
+    });
+  }
+
+  function loadDescriptors() {
+    var url = cfg().descriptorsUrl || "";
+    if (!url) return Promise.reject(new Error("Alamat data wajah belum ada"));
+    return fetch(url, {
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" },
+    })
+      .then(function (res) {
+        return res.json();
+      })
+      .then(function (body) {
+        if (!body || body.ok === false) {
+          throw new Error((body && (body.error || body.message)) || "Gagal membaca database");
+        }
+        dbRefs = (body.data || [])
+          .map(function (row) {
+            if (!row || !row.descriptor || row.descriptor.length < 128) return null;
+            return {
+              siswa: { id: String(row.id || ""), nis: String(row.nis || ""), nama: String(row.nama || "") },
+              descriptor: row.descriptor,
+            };
+          })
+          .filter(Boolean);
+        return dbRefs.length;
+      });
+  }
+
+  function rememberDescriptor(item) {
+    var values = [];
+    for (var i = 0; i < 128; i++) values.push(Number(item.descriptor[i]));
+    var row = { siswa: item.siswa, descriptor: values };
+    var id = item.siswa.id;
+    for (var n = 0; n < dbRefs.length; n++) {
+      if (dbRefs[n].siswa.id === id) {
+        dbRefs[n] = row;
+        compareMode = "face";
+        return;
+      }
+    }
+    dbRefs.push(row);
+    compareMode = "face";
+    paintStatus();
+  }
+
+  function saveOneDescriptor(item) {
+    var values = [];
+    for (var i = 0; i < 128; i++) values.push(Number(item.descriptor[i]));
+    return jsonPost(cfg().descriptorsUrl, {
+      items: [{ id: String(item.siswa.id || ""), descriptor: values }],
+    }).catch(function () {
+      return null;
+    });
+  }
+
+  function embedPhoto(siswa) {
+    var src = normalizeFotoSrc(siswa.fotoWajah);
+    if (!src || typeof faceapi === "undefined") return Promise.resolve(null);
+    return faceapi
+      .fetchImage(src)
+      .then(function (img) {
+        return faceapi
+          .detectSingleFace(img, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.35 }))
+          .withFaceLandmarks()
+          .withFaceDescriptor();
+      })
+      .then(function (det) {
+        if (!det || !det.descriptor) return null;
+        return {
+          siswa: { id: String(siswa.id || ""), nis: String(siswa.nis || ""), nama: String(siswa.nama || "") },
+          descriptor: det.descriptor,
+        };
+      })
+      .catch(function () {
+        return null;
+      });
+  }
+
+  function embedQueue(rows) {
+    var index = 0;
+    function step() {
+      if (index >= rows.length || payOpen) return Promise.resolve();
+      if (busyDetect) {
+        return new Promise(function (resolve) {
+          window.setTimeout(function () {
+            resolve(step());
+          }, 150);
+        });
+      }
+      var siswa = rows[index++];
+      busyDetect = true;
+      return embedPhoto(siswa).then(function (item) {
+        busyDetect = false;
+        if (!item) return step();
+        rememberDescriptor(item);
+        return saveOneDescriptor(item).then(step);
+      });
+    }
+    return step();
+  }
+
+  function fillMissing(page) {
+    var base = cfg().referencesUrl || "";
+    if (!base || payOpen) return Promise.resolve();
+    filling = true;
+    var sep = base.indexOf("?") >= 0 ? "&" : "?";
+    return fetch(base + sep + "missing=1&page=" + page + "&per_page=2", {
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" },
+    })
+      .then(function (res) {
+        return res.json();
+      })
+      .then(function (body) {
+        var rows = (body && body.data) || [];
+        var last = body && body.meta ? Number(body.meta.last_page) || 1 : 1;
+        return embedQueue(rows).then(function () {
+          if (page < last && rows.length && !payOpen) return fillMissing(page + 1);
+          filling = false;
+          if (dbRefs.length) compareMode = "face";
+          paintStatus();
+        });
+      })
+      .catch(function () {
+        return null;
+      });
+  }
+
   function prepare() {
     compareMode = "pending";
     paintStatus();
-    return Promise.all([loadEmbeddings(), ensureHuman()]).then(function (result) {
-      if (!result[0]) {
-        setStatus("<strong>Kamera aktif.</strong> Database belum punya data wajah.", "warn");
-        return 0;
-      }
-      compareMode = "human";
-      paintStatus();
-      return result[0];
-    });
+    return ensureFaceModels()
+      .then(function () {
+        return loadDescriptors();
+      })
+      .then(function (count) {
+        if (count) compareMode = "face";
+        paintStatus();
+        fillMissing(1);
+        return count;
+      });
   }
 
   function rescan() {
