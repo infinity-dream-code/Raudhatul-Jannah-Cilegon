@@ -10,6 +10,8 @@
   var DETECT_GAP_MS = 40;
   var CONFIRM_FRAMES = 3;
   var MIN_PERCENT = 50;
+  var RAW_KEEP = 0.6;
+  var STREAK_MISSES = 2;
   var HOLD_MISSES = 4;
   var NOMINAL_MIN = 100;
 
@@ -35,6 +37,7 @@
   var humanSeq = 0;
   var streakKey = "";
   var streakHits = 0;
+  var streakMisses = 0;
   var streakScore = null;
 
   function $(id) {
@@ -173,10 +176,15 @@
     return dot / Math.sqrt(na * nb);
   }
 
-  function similarityPercent(a, b) {
-    var raw = cosine(a, b);
-    // Cosine Human untuk wajah orang berbeda biasanya menumpuk di 0,55–0,65.
-    // Kurva ini mengangkat yang benar-benar dekat dan menekan yang hanya agak mirip.
+  function narrowScreen() {
+    return window.matchMedia && window.matchMedia("(max-width: 767.98px)").matches;
+  }
+
+  function framesNeeded() {
+    return narrowScreen() ? 2 : CONFIRM_FRAMES;
+  }
+
+  function percentFromRaw(raw) {
     var score = 1 / (1 + Math.exp(-40 * (raw - 0.66)));
     var percent = Math.round(score * 100);
     if (percent < 0) percent = 0;
@@ -190,9 +198,11 @@
       var siswa = dbRefs[i].siswa || {};
       var key = personKey(siswa);
       if (!key) continue;
-      var percent = similarityPercent(embedding, dbRefs[i].descriptor);
-      if (percent < MIN_PERCENT) continue;
-      if (!best[key] || percent > best[key].percent) best[key] = { siswa: siswa, percent: percent };
+      var raw = cosine(embedding, dbRefs[i].descriptor);
+      if (raw < RAW_KEEP) continue;
+      if (!best[key] || raw > best[key].raw) {
+        best[key] = { siswa: siswa, percent: percentFromRaw(raw), raw: raw };
+      }
     }
     var scored = [];
     for (var name in best) {
@@ -237,9 +247,9 @@
     humanReady = new Promise(function (resolve, reject) {
       var frame = document.createElement("iframe");
       frame.setAttribute("aria-hidden", "true");
-      frame.style.cssText = "position:fixed;left:-9999px;top:0;width:320px;height:240px;border:0;opacity:0;pointer-events:none;";
+      frame.style.cssText = "position:fixed;left:0;top:0;width:320px;height:240px;border:0;opacity:0;pointer-events:none;z-index:-1;";
       var sep = String(c.humanFrameUrl).indexOf("?") >= 0 ? "&" : "?";
-      frame.src = c.humanFrameUrl + sep + "script=" + encodeURIComponent(c.humanUrl || "") + "&model=" + encodeURIComponent(c.humanModelUrl || "");
+      frame.src = c.humanFrameUrl + sep + "script=" + encodeURIComponent(c.humanUrl || "") + "&model=" + encodeURIComponent(c.humanModelUrl || "") + "&v=20261201a";
       function onMsg(event) {
         if (event.origin !== location.origin || !event.data || event.source !== frame.contentWindow) return;
         if (event.data.type === "human-ready") {
@@ -279,7 +289,7 @@
         if (!humanQueue[id]) return;
         delete humanQueue[id];
         resolve(null);
-      }, 8000);
+      }, narrowScreen() ? 12000 : 8000);
     });
   }
 
@@ -299,36 +309,60 @@
   function resetStreak() {
     streakKey = "";
     streakHits = 0;
+    streakMisses = 0;
     streakScore = Object.create(null);
   }
 
+  function holdStreak() {
+    if (!streakHits) return null;
+    streakMisses++;
+    if (streakMisses <= STREAK_MISSES) return { pending: streakHits };
+    resetStreak();
+    return null;
+  }
+
   function confirmFrames(items) {
-    if (!items || !items.length) {
-      resetStreak();
-      return null;
-    }
+    var needed = framesNeeded();
+    if (!items || !items.length) return holdStreak();
     var topKey = personKey(items[0].siswa);
     if (!topKey) return null;
-    if (topKey !== streakKey) {
+    var stillThere = false;
+    if (streakKey) {
+      for (var s = 0; s < items.length; s++) {
+        if (personKey(items[s].siswa) === streakKey) stillThere = true;
+      }
+    }
+    if (!streakKey || topKey === streakKey) {
+      streakKey = topKey;
+      streakHits++;
+      streakMisses = 0;
+    } else if (stillThere) {
+      streakMisses = 0;
+    } else {
       streakKey = topKey;
       streakHits = 1;
+      streakMisses = 0;
       streakScore = Object.create(null);
-    } else {
-      streakHits++;
     }
     for (var i = 0; i < items.length; i++) {
       var key = personKey(items[i].siswa);
       if (!key) continue;
       if (!streakScore[key]) streakScore[key] = { siswa: items[i].siswa, sum: 0, n: 0 };
-      streakScore[key].sum += items[i].percent;
+      streakScore[key].sum += items[i].raw;
       streakScore[key].n += 1;
     }
-    if (streakHits < CONFIRM_FRAMES) return { pending: streakHits };
+    if (streakHits < needed) return { pending: streakHits };
     var averaged = [];
     for (var name in streakScore) {
       if (!Object.prototype.hasOwnProperty.call(streakScore, name)) continue;
       var row = streakScore[name];
-      averaged.push({ siswa: row.siswa, percent: Math.round(row.sum / row.n) });
+      var percent = percentFromRaw(row.sum / row.n);
+      if (percent < MIN_PERCENT) continue;
+      averaged.push({ siswa: row.siswa, percent: percent });
+    }
+    if (!averaged.length) {
+      resetStreak();
+      return null;
     }
     averaged.sort(function (a, b) {
       return b.percent - a.percent;
@@ -523,14 +557,25 @@
     var vw = vid.videoWidth || 0;
     var vh = vid.videoHeight || 0;
     if (!vw || !vh) return null;
-    var maxW = 640;
-    var scale = vw > maxW ? maxW / vw : 1;
-    var w = Math.max(1, Math.round(vw * scale));
-    var h = Math.max(1, Math.round(vh * scale));
+    var sx = 0;
+    var sy = 0;
+    var sw = vw;
+    var sh = vh;
+    if (narrowScreen() && vh > vw * 1.05) {
+      var side = vw;
+      sy = Math.max(0, Math.round(vh * 0.08));
+      if (sy + side > vh) sy = Math.max(0, vh - side);
+      sw = side;
+      sh = side;
+    }
+    var maxW = narrowScreen() ? 480 : 640;
+    var scale = sw > maxW ? maxW / sw : 1;
+    var w = Math.max(1, Math.round(sw * scale));
+    var h = Math.max(1, Math.round(sh * scale));
     if (!snapCanvas) snapCanvas = document.createElement("canvas");
     if (snapCanvas.width !== w) snapCanvas.width = w;
     if (snapCanvas.height !== h) snapCanvas.height = h;
-    snapCanvas.getContext("2d", { willReadFrequently: true }).drawImage(vid, 0, 0, w, h);
+    snapCanvas.getContext("2d", { willReadFrequently: true }).drawImage(vid, sx, sy, sw, sh, 0, 0, w, h);
     return snapCanvas;
   }
 
@@ -557,8 +602,16 @@
               resetList();
               renderList([], "Arahkan wajah ke kamera.");
             }
+          } else {
+            var held = holdStreak();
+            renderList(
+              [],
+              held && held.pending
+                ? "Membaca beberapa frame (" + held.pending + "/" + framesNeeded() + ")."
+                : "Arahkan wajah ke kamera."
+            );
           }
-          scheduleDetect(DETECT_GAP_MS);
+          scheduleDetect(narrowScreen() ? 160 : DETECT_GAP_MS);
           return;
         }
         missStreak = 0;
@@ -573,7 +626,7 @@
           return;
         }
         if (confirmed.pending) {
-          renderList([], "Membaca beberapa frame (" + confirmed.pending + "/" + CONFIRM_FRAMES + ").");
+          renderList([], "Membaca beberapa frame (" + confirmed.pending + "/" + framesNeeded() + ").");
           scheduleDetect(120);
           return;
         }

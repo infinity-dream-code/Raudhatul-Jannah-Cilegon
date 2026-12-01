@@ -12,6 +12,30 @@
         .cashless-face-wrap .k-stage { position: relative; }
         .cashless-face-wrap .k-stage__overlay { position: absolute; inset: 0; pointer-events: none; }
         .cashless-face-wrap .k-target { position: absolute; border: 2px solid #22c55e; border-radius: 8px; box-sizing: border-box; }
+        .opsi2-app .k-stage { max-width: 720px; }
+        .opsi2-app .k-stage video {
+            width: 100%;
+            max-height: 420px;
+            object-fit: cover;
+            background: #000;
+            border-radius: 12px;
+            display: block;
+        }
+        @media (max-width: 767.98px) {
+            .cashless-face-wrap .k-stage video,
+            .cashless-face-wrap .k-stage__video {
+                width: 100% !important;
+                min-height: 0 !important;
+                height: 210px;
+                max-height: 34vh;
+                object-fit: cover;
+            }
+            .opsi2-app .opsi2-note { display: none; }
+            .opsi2-app #opsi2-list .list-group-item {
+                padding-top: 0.9rem;
+                padding-bottom: 0.9rem;
+            }
+        }
     </style>
 @endsection
 
@@ -134,7 +158,7 @@
             };
         </script>
         <script src="{{ asset('js/cashless/tap-belanja-face.js') }}?v=20261130q"></script>
-        <script src="{{ asset('js/cashless/tap-belanja-face-opsi2.js') }}?v=20261130s"></script>
+        <script src="{{ asset('js/cashless/tap-belanja-face-opsi2.js') }}?v=20261201a"></script>
         <script defer>
             document.addEventListener('DOMContentLoaded', function () {
                 var faceTab = document.getElementById('tab-face-btn');

@@ -18,29 +18,32 @@
             parent.postMessage({ type: "human-fail", error: "Human.js tidak siap" }, location.origin);
             return;
         }
-        var human = new Ctor({
-            backend: "webgl",
-            modelBasePath: modelUrl,
-            warmup: "none",
-            debug: false,
-            cacheSensitivity: 0,
-            face: {
-                enabled: true,
-                detector: { rotation: false, maxDetected: 1, minConfidence: 0.25 },
-                mesh: { enabled: false },
-                iris: { enabled: false },
-                description: { enabled: true },
-                emotion: { enabled: false },
-                antispoof: { enabled: false },
-                liveness: { enabled: false }
-            },
-            body: { enabled: false },
-            hand: { enabled: false },
-            object: { enabled: false },
-            gesture: { enabled: false }
-        });
+        function humanOptions(backend) {
+            return {
+                backend: backend,
+                modelBasePath: modelUrl,
+                warmup: "none",
+                debug: false,
+                cacheSensitivity: 0,
+                face: {
+                    enabled: true,
+                    detector: { rotation: false, maxDetected: 1, minConfidence: 0.25 },
+                    mesh: { enabled: false },
+                    iris: { enabled: false },
+                    description: { enabled: true },
+                    emotion: { enabled: false },
+                    antispoof: { enabled: false },
+                    liveness: { enabled: false }
+                },
+                body: { enabled: false },
+                hand: { enabled: false },
+                object: { enabled: false },
+                gesture: { enabled: false }
+            };
+        }
+        var human = null;
         window.addEventListener("message", function (event) {
-            if (event.origin !== location.origin || !event.data || event.data.type !== "human-detect") return;
+            if (!human || event.origin !== location.origin || !event.data || event.data.type !== "human-detect") return;
             var image = new Image();
             image.onload = function () {
                 human.detect(image).then(function (result) {
@@ -68,8 +71,15 @@
             };
             image.src = event.data.image;
         });
-        human.load().then(function () {
-            parent.postMessage({ type: "human-ready" }, location.origin);
+        function startHuman(backend) {
+            var instance = new Ctor(humanOptions(backend));
+            return instance.load().then(function () {
+                human = instance;
+                parent.postMessage({ type: "human-ready" }, location.origin);
+            });
+        }
+        startHuman("webgl").catch(function () {
+            return startHuman("wasm");
         }).catch(function (err) {
             parent.postMessage({
                 type: "human-fail",

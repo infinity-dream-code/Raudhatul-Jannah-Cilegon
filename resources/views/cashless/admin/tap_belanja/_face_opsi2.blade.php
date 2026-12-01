@@ -15,17 +15,17 @@
     <div id="opsi2-status" class="k-status mb-2" role="status">Kamera langsung menyala. Wajah dibandingkan ke data yang sudah ada di database.</div>
 
     <div class="row g-3">
-        <div class="col-lg-7">
+        <div class="col-lg-7 order-2 order-lg-1">
             <div class="k-stage" id="opsi2-video-wrap">
-                <video id="opsi2-video" playsinline autoplay muted style="width:100%;border-radius:12px;background:#000;min-height:280px;"></video>
+                <video id="opsi2-video" playsinline webkit-playsinline autoplay muted></video>
             </div>
-            <p class="text-muted small mt-2 mb-0">
+            <p class="text-muted small mt-2 mb-0 opsi2-note">
                 Foto siswa tidak diunduh dan tidak diproses. Kemiripan dibaca dari data wajah yang sudah tersimpan di database.
                 Hasil scan menampilkan beberapa anak yang paling mirip, masing-masing satu kali.
                 Daftar tidak berubah-ubah supaya mudah dipilih, lalu admin yang menekan untuk bayar.
             </p>
         </div>
-        <div class="col-lg-5">
+        <div class="col-lg-5 order-1 order-lg-2">
             <div class="card">
                 <div class="card-header fw-semibold">Wajah mirip</div>
                 <div id="opsi2-list" class="list-group list-group-flush">
