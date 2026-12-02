@@ -69,6 +69,7 @@ class Kernel extends HttpKernel
         'verified' => \Illuminate\Auth\Middleware\EnsureEmailIsVerified::class,
         'check.session' => \App\Http\Middleware\CheckSession::class,
         'cashless.session' => \App\Http\Middleware\CheckCashlessSession::class,
+        'ortu.session' => \App\Http\Middleware\CheckOrtuSession::class,
         'check.roles' => \App\Http\Middleware\CheckUserRoles::class,
         'check.permissions' => \App\Http\Middleware\CheckUserPermissions::class,
     ];

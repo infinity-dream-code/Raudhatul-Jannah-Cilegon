@@ -21,7 +21,7 @@ return [
             'label' => 'Siswa',
             'url' => env(
                 'SSO_MODULE_FACEPAY_SISWA_URL',
-                'https://face-raudhatuljannah.smartpayment.co.id/ortu/'
+                '/ortu-app/index.html'
             ),
         ],
         'facepay_kantin' => [

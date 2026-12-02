@@ -6,6 +6,24 @@
     @endunless
 
     <div class="opsi2-shell">
+        <div class="opsi2-unit-bar">
+            <label class="opsi2-unit-label" for="opsi2-unit">Unit yang discan</label>
+            <select id="opsi2-unit" class="form-select opsi2-unit-select">
+                @php
+                    $preloadUnits = $faceUnits ?? [];
+                @endphp
+                @if(count($preloadUnits))
+                    @foreach($preloadUnits as $unit)
+                        <option value="{{ $unit['code'] }}">
+                            {{ $unit['name'] }} ({{ (int) ($unit['count'] ?? 0) }} siswa)
+                        </option>
+                    @endforeach
+                @else
+                    <option value="">Memuat unit…</option>
+                @endif
+            </select>
+        </div>
+
         <div class="opsi2-toolbar" role="toolbar" aria-label="Kontrol kamera">
             <button type="button" class="btn btn-success" id="opsi2-cam-start">Aktifkan</button>
             <button type="button" class="btn btn-outline-secondary" id="opsi2-cam-stop" hidden>Hentikan</button>
@@ -35,6 +53,29 @@
                     </div>
                     <div id="opsi2-list" class="opsi2-list">
                         <div class="opsi2-list-empty">Arahkan wajah ke kamera.</div>
+                    </div>
+                </div>
+
+                <div id="opsi2-pin" class="opsi2-pay-card" hidden>
+                    <h5 class="opsi2-pay-title">Masukkan PIN</h5>
+                    <p class="opsi2-pin-name mb-2">Siswa: <strong id="opsi2-pin-siswa">—</strong></p>
+                    <div class="mb-2">
+                        <label class="form-label" for="opsi2-pin-input">PIN FacePay (3 digit)</label>
+                        <input
+                            type="password"
+                            inputmode="numeric"
+                            pattern="[0-9]*"
+                            maxlength="3"
+                            id="opsi2-pin-input"
+                            class="form-control opsi2-pin-input"
+                            autocomplete="one-time-code"
+                            placeholder="•••"
+                        >
+                    </div>
+                    <p id="opsi2-pin-error" class="text-danger small mb-2" hidden></p>
+                    <div class="opsi2-pay-actions">
+                        <button type="button" class="btn btn-outline-secondary" id="opsi2-pin-cancel">Batal</button>
+                        <button type="button" class="btn btn-primary" id="opsi2-pin-ok">Lanjut</button>
                     </div>
                 </div>
 

@@ -26,6 +26,7 @@
   var payOpen = false;
   var payInFlight = false;
   var pending = null;
+  var pinCandidate = null;
   var listLocked = false;
   var missStreak = 0;
   var detectLoopOn = false;
@@ -34,6 +35,9 @@
   var dbRefs = [];
   var compareMode = "pending";
   var filling = false;
+  var selectedUnit = "";
+  var unitOptions = [];
+  var UNIT_STORAGE_KEY = "cashless_opsi2_unit";
   var humanFrame = null;
   var humanReady = null;
   var humanQueue = Object.create(null);
@@ -66,11 +70,139 @@
     }
   }
 
+  function terbilangRupiah(n) {
+    var x = Math.floor(Math.abs(Number(n) || 0));
+    if (x === 0) return "nol";
+    var satuan = [
+      "",
+      "satu",
+      "dua",
+      "tiga",
+      "empat",
+      "lima",
+      "enam",
+      "tujuh",
+      "delapan",
+      "sembilan",
+      "sepuluh",
+      "sebelas",
+    ];
+    function words(v) {
+      if (v < 12) return satuan[v];
+      if (v < 20) return satuan[v - 10] + " belas";
+      if (v < 100) {
+        return (
+          satuan[Math.floor(v / 10)] +
+          " puluh" +
+          (v % 10 ? " " + satuan[v % 10] : "")
+        );
+      }
+      if (v < 200) return "seratus" + (v % 100 ? " " + words(v % 100) : "");
+      if (v < 1000) {
+        return (
+          satuan[Math.floor(v / 100)] +
+          " ratus" +
+          (v % 100 ? " " + words(v % 100) : "")
+        );
+      }
+      if (v < 2000) return "seribu" + (v % 1000 ? " " + words(v % 1000) : "");
+      if (v < 1000000) {
+        return (
+          words(Math.floor(v / 1000)) +
+          " ribu" +
+          (v % 1000 ? " " + words(v % 1000) : "")
+        );
+      }
+      if (v < 1000000000) {
+        return (
+          words(Math.floor(v / 1000000)) +
+          " juta" +
+          (v % 1000000 ? " " + words(v % 1000000) : "")
+        );
+      }
+      return String(v);
+    }
+    return words(x);
+  }
+
+  function speakPaySuccess(nominal) {
+    if (!window.speechSynthesis || typeof SpeechSynthesisUtterance !== "function") {
+      return;
+    }
+    var amount = Math.floor(Number(nominal) || 0);
+    var text = "Transaksi " + terbilangRupiah(amount) + " rupiah berhasil";
+    try {
+      window.speechSynthesis.cancel();
+      var utter = new SpeechSynthesisUtterance(text);
+      utter.lang = "id-ID";
+      utter.rate = 1.05;
+      utter.pitch = 1;
+      utter.volume = 1;
+      var pickVoice = function () {
+        try {
+          var voices = window.speechSynthesis.getVoices() || [];
+          var idVoice =
+            voices.find(function (v) {
+              return String(v.lang || "")
+                .toLowerCase()
+                .startsWith("id");
+            }) ||
+            voices.find(function (v) {
+              return /indonesia/i.test(String(v.name || ""));
+            });
+          if (idVoice) utter.voice = idVoice;
+        } catch (e) {}
+      };
+      pickVoice();
+      if (!utter.voice && typeof window.speechSynthesis.onvoiceschanged !== "undefined") {
+        window.speechSynthesis.onvoiceschanged = function () {
+          pickVoice();
+        };
+      }
+      window.speechSynthesis.speak(utter);
+    } catch (e) {}
+  }
+
   function setStatus(html, kind) {
     var el = $("opsi2-status");
     if (!el) return;
     el.className = "opsi2-status" + (kind === "warn" ? " is-warn" : "");
     el.innerHTML = html;
+  }
+
+  function toast(msg, kind) {
+    var text = String(msg || "").trim();
+    if (!text) return;
+    var type = kind === "danger" || kind === "warn" || kind === "ok" ? kind : "ok";
+    var titles = { ok: "Berhasil", warn: "Perhatian", danger: "Transaksi gagal" };
+    var icons = { ok: "✓", warn: "!", danger: "!" };
+    if (typeof Toastify === "function") {
+      Toastify({
+        text:
+          '<div class="k-toastify__inner">' +
+          '<span class="k-toastify__icon" aria-hidden="true">' +
+          icons[type] +
+          "</span>" +
+          '<div class="k-toastify__body">' +
+          '<p class="k-toastify__title">' +
+          titles[type] +
+          "</p>" +
+          '<p class="k-toastify__msg">' +
+          escapeHtml(text) +
+          "</p>" +
+          "</div></div>",
+        duration: 4200,
+        gravity: "top",
+        position: "right",
+        close: true,
+        stopOnFocus: true,
+        escapeMarkup: false,
+        className: "k-toastify k-toastify--" + type,
+        offset: { x: 16, y: 72 },
+      }).showToast();
+      return;
+    }
+    setStatus("<strong>" + titles[type] + ".</strong> " + escapeHtml(text), type === "ok" ? "ok" : "warn");
   }
 
   function jsonPost(url, body) {
@@ -150,19 +282,80 @@
     return { items: items, best: scored.length ? scored[0].percent : 0 };
   }
 
+  function currentUnitLabel() {
+    for (var i = 0; i < unitOptions.length; i++) {
+      if (String(unitOptions[i].code) === String(selectedUnit)) {
+        return unitOptions[i].name || selectedUnit;
+      }
+    }
+    return selectedUnit || "unit terpilih";
+  }
+
   function paintStatus() {
     if (payOpen || listLocked) return;
+    if (!selectedUnit) {
+      setStatus("<strong>Pilih unit dulu.</strong> Daftar kemiripan hanya menampilkan anak dari unit itu.", "warn");
+      return;
+    }
     if (compareMode !== "face") {
-      setStatus("<strong>Kamera aktif.</strong> Menyiapkan wajah yang baru didaftarkan.", "");
+      setStatus("<strong>Kamera aktif.</strong> Menyiapkan wajah unit " + escapeHtml(currentUnitLabel()) + ".", "");
       return;
     }
     setStatus(
       "<strong>Kamera aktif.</strong> " +
         dbRefs.length +
-        " wajah siap dibandingkan." +
-        (filling ? " Wajah yang baru didaftarkan sedang ditambahkan." : ""),
+        " wajah unit " +
+        escapeHtml(currentUnitLabel()) +
+        " siap dibandingkan." +
+        (filling ? " Wajah baru unit ini sedang ditambahkan." : ""),
       "ok"
     );
+  }
+
+  function readSavedUnit() {
+    try {
+      return String(localStorage.getItem(UNIT_STORAGE_KEY) || "");
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function saveSelectedUnit(code) {
+    selectedUnit = String(code || "");
+    try {
+      if (selectedUnit) localStorage.setItem(UNIT_STORAGE_KEY, selectedUnit);
+    } catch (e) {}
+  }
+
+  function fillUnitSelect(units, preferred) {
+    var sel = $("opsi2-unit");
+    unitOptions = units || [];
+    if (!sel) return;
+    if (!unitOptions.length) {
+      sel.innerHTML = '<option value="">Unit belum tersedia</option>';
+      selectedUnit = "";
+      return;
+    }
+    var pick = preferred || selectedUnit || readSavedUnit() || String(unitOptions[0].code || "");
+    var found = false;
+    sel.innerHTML = unitOptions
+      .map(function (unit) {
+        var code = String(unit.code || "");
+        if (code === pick) found = true;
+        return (
+          '<option value="' +
+          escapeHtml(code) +
+          '">' +
+          escapeHtml(unit.name || code) +
+          " (" +
+          (Number(unit.count) || 0) +
+          " siswa)</option>"
+        );
+      })
+      .join("");
+    if (!found) pick = String(unitOptions[0].code || "");
+    sel.value = pick;
+    saveSelectedUnit(pick);
   }
 
   function cosine(a, b) {
@@ -613,7 +806,7 @@
 
   function runDetect() {
     if (!detectLoopOn || !stream || payOpen) return;
-    if (busyDetect || compareMode !== "face" || !modelsReady) {
+    if (busyDetect || compareMode !== "face" || !modelsReady || !selectedUnit) {
       scheduleDetect(200);
       return;
     }
@@ -713,9 +906,35 @@
     if (confirmBtn && !payInFlight) confirmBtn.disabled = false;
   }
 
+  function digitsOnly(value) {
+    return String(value == null ? "" : value).replace(/\D/g, "");
+  }
+
+  function expectedPin(siswa) {
+    var nis = digitsOnly(siswa && siswa.nis);
+    var cust = digitsOnly(siswa && siswa.id);
+    var source = nis.length >= 3 ? nis : cust;
+    if (source.length < 3) return "";
+    return source.slice(-3);
+  }
+
+  function closePin() {
+    pinCandidate = null;
+    var card = $("opsi2-pin");
+    if (card) card.hidden = true;
+    var input = $("opsi2-pin-input");
+    if (input) input.value = "";
+    var err = $("opsi2-pin-error");
+    if (err) {
+      err.hidden = true;
+      err.textContent = "";
+    }
+  }
+
   function closePay() {
     payOpen = false;
     pending = null;
+    closePin();
     var card = $("opsi2-pay");
     if (card) card.hidden = true;
     if (compareMode === "face" && stream) {
@@ -724,8 +943,60 @@
     }
   }
 
-  function openPay(siswa) {
-    var nis = String(siswa.nis || "").replace(/\D/g, "");
+  function askPin(siswa) {
+    var nis = digitsOnly(siswa && siswa.nis);
+    if (!nis) {
+      setStatus("<strong>NIS siswa kosong.</strong> Tidak bisa lanjut bayar.", "warn");
+      return;
+    }
+    payOpen = true;
+    detectLoopOn = false;
+    if (detectTimer) {
+      clearTimeout(detectTimer);
+      detectTimer = null;
+    }
+    pinCandidate = { siswa: siswa };
+    var pay = $("opsi2-pay");
+    if (pay) pay.hidden = true;
+    var card = $("opsi2-pin");
+    if (card) card.hidden = false;
+    var nameEl = $("opsi2-pin-siswa");
+    if (nameEl) nameEl.textContent = siswa.nama || "Siswa";
+    var err = $("opsi2-pin-error");
+    if (err) {
+      err.hidden = true;
+      err.textContent = "";
+    }
+    var input = $("opsi2-pin-input");
+    if (input) {
+      input.value = "";
+      input.focus();
+    }
+    setStatus(
+      "<strong>Masukkan PIN.</strong> PIN yang diset orang tua, atau 3 digit terakhir NIS bila belum diubah.",
+      ""
+    );
+  }
+
+  function submitPin() {
+    if (!pinCandidate) return;
+    var input = $("opsi2-pin-input");
+    var typed = digitsOnly(input && input.value).slice(0, 3);
+    var err = $("opsi2-pin-error");
+    if (typed.length !== 3) {
+      if (err) {
+        err.hidden = false;
+        err.textContent = "PIN harus 3 digit.";
+      }
+      return;
+    }
+    var siswa = pinCandidate.siswa;
+    closePin();
+    openPay(siswa, typed);
+  }
+
+  function openPay(siswa, typedPin) {
+    var nis = digitsOnly(siswa.nis);
     if (!nis) return;
     payOpen = true;
     detectLoopOn = false;
@@ -736,9 +1007,12 @@
     pending = {
       siswa: siswa,
       nis: nis,
+      pin: digitsOnly(typedPin).slice(0, 3) || expectedPin(siswa),
       nama: siswa.nama || "Siswa",
       saldo: null,
     };
+    var pinCard = $("opsi2-pin");
+    if (pinCard) pinCard.hidden = true;
     $("opsi2-pay").hidden = false;
     $("opsi2-nama").textContent = pending.nama;
     $("opsi2-saldo").textContent = "Memuat…";
@@ -787,28 +1061,66 @@
 
   function confirmPay() {
     if (!pending || payInFlight || pending.saldo == null) return;
+    if (!pending.pin || digitsOnly(pending.pin).length !== 3) {
+      $("opsi2-error").hidden = false;
+      $("opsi2-error").textContent = "PIN tidak valid. Pilih wajah dan masukkan PIN lagi.";
+      return;
+    }
     refreshPay();
     if ($("opsi2-confirm").disabled) return;
+    var nominal = Math.floor(Number($("opsi2-nominal").value) || 0);
+    var siswaNama = pending.nama || "Siswa";
     payInFlight = true;
     $("opsi2-confirm").disabled = true;
     $("opsi2-confirm").textContent = "Memotong…";
+    $("opsi2-error").hidden = true;
     jsonPost(cfg().paymentUrl, {
       nis: pending.nis,
-      nominal: Math.floor(Number($("opsi2-nominal").value) || 0),
-      namaSiswa: pending.nama,
+      nominal: nominal,
+      namaSiswa: siswaNama,
       saldoSebelum: pending.saldo,
       siswaId: pending.siswa.id || "",
+      pin: digitsOnly(pending.pin).slice(0, 3),
       keterangan: ($("opsi2-keterangan") || {}).value || "",
     })
-      .then(function () {
-        setStatus("<strong>Pembayaran berhasil</strong> untuk " + escapeHtml(pending.nama) + ".", "ok");
+      .then(function (body) {
+        var sisa =
+          body && body.data && body.data.sisa_saldo != null
+            ? Number(body.data.sisa_saldo)
+            : Math.max(0, Number(pending.saldo) - nominal);
+        toast(
+          "Sukses potong Rp " +
+            formatRupiah(nominal) +
+            " · " +
+            siswaNama +
+            (isFinite(sisa) ? " · sisa Rp " + formatRupiah(sisa) : ""),
+          "ok"
+        );
+        speakPaySuccess(nominal);
+        setStatus(
+          "<strong>Pembayaran berhasil.</strong> " +
+            escapeHtml(siswaNama) +
+            " dipotong Rp " +
+            formatRupiah(nominal) +
+            ".",
+          "ok"
+        );
+        var wrap = $("opsi2-video-wrap");
+        if (wrap) {
+          wrap.classList.add("k-stage--pulse");
+          window.setTimeout(function () {
+            wrap.classList.remove("k-stage--pulse");
+          }, 900);
+        }
         closePay();
         resetList();
         renderList([], "Arahkan wajah berikutnya.");
       })
       .catch(function (e) {
+        var msg = (e && e.message) || "Pembayaran gagal";
         $("opsi2-error").hidden = false;
-        $("opsi2-error").textContent = (e && e.message) || "Pembayaran gagal";
+        $("opsi2-error").textContent = msg;
+        toast(msg, "danger");
       })
       .finally(function () {
         payInFlight = false;
@@ -837,10 +1149,68 @@
     });
   }
 
-  function loadDescriptors() {
+  function bootUnitsFromPage() {
+    var preset = (cfg().units || []).slice();
+    var sel = $("opsi2-unit");
+    if (!preset.length && sel && sel.options && sel.options.length) {
+      for (var i = 0; i < sel.options.length; i++) {
+        var opt = sel.options[i];
+        var code = String(opt.value || "");
+        if (!code) continue;
+        var label = String(opt.textContent || code).replace(/\s*\(\d+\s*siswa\)\s*$/i, "").trim();
+        preset.push({ code: code, name: label || code, count: 0 });
+      }
+    }
+    if (!preset.length) return 0;
+    fillUnitSelect(preset, selectedUnit || readSavedUnit() || (sel && sel.value) || "");
+    paintStatus();
+    return unitOptions.length;
+  }
+
+  function loadUnits() {
+    if (bootUnitsFromPage() > 0) {
+      return Promise.resolve(unitOptions.length);
+    }
     var url = cfg().descriptorsUrl || "";
     if (!url) return Promise.reject(new Error("Alamat data wajah belum ada"));
-    return fetch(url, {
+    var sep = url.indexOf("?") >= 0 ? "&" : "?";
+    var request = fetch(url + sep + "units_only=1", {
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" },
+    })
+      .then(function (res) {
+        return res.json();
+      })
+      .then(function (body) {
+        if (!body || body.ok === false) {
+          throw new Error((body && (body.error || body.message)) || "Gagal membaca unit");
+        }
+        fillUnitSelect(body.units || [], selectedUnit || readSavedUnit() || body.unit || "");
+        paintStatus();
+        return unitOptions.length;
+      });
+    var timeout = new Promise(function (_, reject) {
+      window.setTimeout(function () {
+        reject(new Error("Unit terlalu lama dimuat"));
+      }, 4000);
+    });
+    return Promise.race([request, timeout]);
+  }
+
+  function loadDescriptors(forceUnit) {
+    var url = cfg().descriptorsUrl || "";
+    if (!url) return Promise.reject(new Error("Alamat data wajah belum ada"));
+    if (!selectedUnit) selectedUnit = readSavedUnit();
+    if (forceUnit) selectedUnit = String(forceUnit);
+    if (!selectedUnit) {
+      return loadUnits().then(function () {
+        if (!selectedUnit) return 0;
+        return loadDescriptors(selectedUnit);
+      });
+    }
+    var sep = url.indexOf("?") >= 0 ? "&" : "?";
+    var req = url + sep + "unit=" + encodeURIComponent(selectedUnit);
+    return fetch(req, {
       credentials: "same-origin",
       headers: { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" },
     })
@@ -851,11 +1221,22 @@
         if (!body || body.ok === false) {
           throw new Error((body && (body.error || body.message)) || "Gagal membaca database");
         }
+        if (body.units && body.units.length) {
+          fillUnitSelect(body.units, body.unit || selectedUnit);
+        }
         dbRefs = (body.data || [])
           .map(function (row) {
             if (!row || !row.descriptor || row.descriptor.length < 128) return null;
+            if (selectedUnit && String(row.unit || "") && String(row.unit) !== String(selectedUnit)) {
+              return null;
+            }
             return {
-              siswa: { id: String(row.id || ""), nis: String(row.nis || ""), nama: String(row.nama || "") },
+              siswa: {
+                id: String(row.id || ""),
+                nis: String(row.nis || ""),
+                nama: String(row.nama || ""),
+                unit: String(row.unit || selectedUnit || ""),
+              },
               descriptor: row.descriptor,
             };
           })
@@ -939,10 +1320,17 @@
 
   function fillMissing(page) {
     var base = cfg().referencesUrl || "";
-    if (!base || payOpen) return Promise.resolve();
+    if (!base || payOpen || !selectedUnit) return Promise.resolve();
     filling = true;
     var sep = base.indexOf("?") >= 0 ? "&" : "?";
-    return fetch(base + sep + "missing=1&page=" + page + "&per_page=2", {
+    return fetch(
+      base +
+        sep +
+        "missing=1&page=" +
+        page +
+        "&per_page=2&unit=" +
+        encodeURIComponent(selectedUnit),
+      {
       credentials: "same-origin",
       headers: { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" },
     })
@@ -960,23 +1348,65 @@
         });
       })
       .catch(function () {
+        filling = false;
         return null;
       });
   }
 
   function prepare() {
     compareMode = "pending";
+    if (!selectedUnit) selectedUnit = readSavedUnit();
     paintStatus();
-    return ensureFaceModels()
+    return loadUnits()
+      .catch(function (err) {
+        var sel = $("opsi2-unit");
+        if (sel && !unitOptions.length) {
+          sel.innerHTML = '<option value="">Gagal memuat unit</option>';
+        }
+        throw err;
+      })
       .then(function () {
-        return loadDescriptors();
+        return ensureFaceModels();
+      })
+      .then(function () {
+        return loadDescriptors(selectedUnit);
       })
       .then(function (count) {
+        if (!selectedUnit) {
+          compareMode = "pending";
+          paintStatus();
+          return 0;
+        }
         if (count) compareMode = "face";
+        else {
+          compareMode = "face";
+          setStatus(
+            "<strong>Unit " +
+              escapeHtml(currentUnitLabel()) +
+              " siap.</strong> Belum ada wajah tersimpan. Foto unit ini sedang diproses bila ada.",
+            "warn"
+          );
+        }
         paintStatus();
         fillMissing(1);
         return count;
       });
+  }
+
+  function changeUnit(code) {
+    saveSelectedUnit(code);
+    closePay();
+    resetList();
+    dbRefs = [];
+    compareMode = "pending";
+    renderList([], "Menyiapkan unit " + currentUnitLabel() + "…");
+    paintStatus();
+    return prepare().then(function () {
+      if (stream && selectedUnit) {
+        detectLoopOn = true;
+        scheduleDetect(DETECT_GAP_MS);
+      }
+    });
   }
 
   function rescan() {
@@ -992,13 +1422,47 @@
   }
 
   function bindUi() {
+    var unitSel = $("opsi2-unit");
+    if (unitSel) {
+      unitSel.addEventListener("change", function () {
+        changeUnit(unitSel.value).catch(function (err) {
+          setStatus("<strong>Gagal ganti unit.</strong> " + escapeHtml(err && err.message), "warn");
+        });
+      });
+    }
     var list = $("opsi2-list");
     if (list) {
       list.addEventListener("click", function (e) {
         var btn = e.target.closest("[data-idx]");
         if (!btn || !list._items) return;
         var item = list._items[Number(btn.getAttribute("data-idx"))];
-        if (item) openPay(item.siswa);
+        if (item) askPin(item.siswa);
+      });
+    }
+    var pinOk = $("opsi2-pin-ok");
+    if (pinOk) pinOk.addEventListener("click", submitPin);
+    var pinCancel = $("opsi2-pin-cancel");
+    if (pinCancel) {
+      pinCancel.addEventListener("click", function () {
+        closePay();
+        setStatus("<strong>PIN dibatalkan.</strong> Pilih wajah lagi bila perlu.", "");
+      });
+    }
+    var pinInput = $("opsi2-pin-input");
+    if (pinInput) {
+      pinInput.addEventListener("input", function () {
+        pinInput.value = digitsOnly(pinInput.value).slice(0, 3);
+        var err = $("opsi2-pin-error");
+        if (err) {
+          err.hidden = true;
+          err.textContent = "";
+        }
+      });
+      pinInput.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          submitPin();
+        }
       });
     }
     var start = $("opsi2-cam-start");
@@ -1067,6 +1531,7 @@
       bound = true;
       bindUi();
     }
+    bootUnitsFromPage();
     if (started) {
       if (!stream) startCamera().catch(function () {});
       return;
@@ -1076,6 +1541,10 @@
       setStatus("<strong>Kamera gagal.</strong> Izinkan akses kamera.", "warn");
     });
     prepare().catch(function (err) {
+      if (!unitOptions.length) {
+        var sel = $("opsi2-unit");
+        if (sel) sel.innerHTML = '<option value="">Gagal memuat unit</option>';
+      }
       setStatus("<strong>Gagal menyiapkan Opsi 2.</strong> " + escapeHtml(err && err.message), "warn");
     });
   }

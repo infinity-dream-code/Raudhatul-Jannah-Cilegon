@@ -1,4 +1,4 @@
-﻿@extends('cashless.layouts.admin')
+@extends('cashless.layouts.admin')
 @section('title',$dataTitle??$mainTitle??$title??'Dashboard')
 @section('style')
     <link rel="stylesheet" href="{{asset('main/libs/apex-charts/apex-charts.css')}}"/>
@@ -56,6 +56,25 @@
         }
 
         .opsi2-shell { display: grid; gap: 0.65rem; }
+        .opsi2-unit-bar {
+            display: grid;
+            gap: 0.35rem;
+            padding: 0.7rem 0.8rem;
+            border: 1px solid var(--tb-line);
+            border-radius: 14px;
+            background: #fff;
+        }
+        .opsi2-unit-label {
+            margin: 0;
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: var(--tb-muted);
+        }
+        .opsi2-unit-select {
+            min-height: 44px;
+            border-radius: 12px;
+            font-weight: 600;
+        }
         .opsi2-toolbar {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
@@ -183,6 +202,18 @@
             margin: 0 0 0.75rem;
             font-size: 1.05rem;
             font-weight: 700;
+        }
+        .opsi2-pin-name {
+            margin: 0;
+            color: var(--tb-muted);
+            font-size: 0.9rem;
+        }
+        .opsi2-pin-input {
+            letter-spacing: 0.45em;
+            font-size: 1.35rem;
+            font-weight: 700;
+            text-align: center;
+            min-height: 52px;
         }
         .opsi2-pay-meta {
             display: grid;
@@ -404,10 +435,11 @@
                 humanUrl: @json(asset('vendor/human/human.js')),
                 humanModelUrl: @json(asset('vendor/human/models')),
                 humanFrameUrl: @json(asset('js/cashless/human-frame.html')),
+                units: @json($faceUnits ?? []),
             };
         </script>
         <script src="{{ asset('js/cashless/tap-belanja-face.js') }}?v=20261130q"></script>
-        <script src="{{ asset('js/cashless/tap-belanja-face-opsi2.js') }}?v=20261201c"></script>
+        <script src="{{ asset('js/cashless/tap-belanja-face-opsi2.js') }}?v=20261202a"></script>
         <script defer>
             document.addEventListener('DOMContentLoaded', function () {
                 var faceTab = document.getElementById('tab-face-btn');

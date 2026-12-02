@@ -117,15 +117,12 @@ class FaceStudentRepository
      * Samakan embedding_human dengan foto_wajah: hapus angka kalau foto hilang atau berganti,
      * lalu jalankan pengisian untuk foto yang belum punya angka.
      */
-    public function syncEmbeddingsWithPhotos(): void
+    public function clearDeletedFaceEmbeddings(): void
     {
         $this->ensureEmbeddingColumn();
         $this->ensureEmbeddingHashColumn();
         $this->ensureFaceApiColumn();
-        Cache::forget($this->faceApiCacheKey());
-        $conn = DB::connection($this->connectionName());
-
-        $conn->statement(
+        $cleared = DB::connection($this->connectionName())->update(
             "UPDATE siswa
                 SET embedding_human = NULL, embedding_faceapi = NULL, embedding_foto_hash = NULL
               WHERE (
@@ -134,6 +131,15 @@ class FaceStudentRepository
                   )
                 AND (foto_wajah IS NULL OR CHAR_LENGTH(foto_wajah) <= 30)"
         );
+        if ($cleared > 0) {
+            $this->forgetFaceApiCaches();
+        }
+    }
+
+    public function syncEmbeddingsWithPhotos(): void
+    {
+        $this->clearDeletedFaceEmbeddings();
+        $conn = DB::connection($this->connectionName());
 
         if (!Cache::add('facepay_embed_photo_sync', 1, 60)) {
             return;
@@ -150,13 +156,16 @@ class FaceStudentRepository
                 )"
         );
 
-        $conn->statement(
+        $replaced = $conn->update(
             "UPDATE siswa
                 SET embedding_human = NULL, embedding_faceapi = NULL, embedding_foto_hash = NULL
               WHERE embedding_foto_hash IS NOT NULL AND embedding_foto_hash <> ''
                 AND foto_wajah IS NOT NULL AND CHAR_LENGTH(foto_wajah) > 30
                 AND embedding_foto_hash <> MD5(foto_wajah)"
         );
+        if ($replaced > 0) {
+            $this->forgetFaceApiCaches();
+        }
 
         $pending = (int) $conn->table('siswa')
             ->where('aktif', 1)
@@ -313,7 +322,7 @@ class FaceStudentRepository
         }
 
         if ($saved > 0) {
-            Cache::forget($this->faceApiCacheKey());
+            $this->forgetFaceApiCaches();
         }
 
         return $saved;
@@ -325,26 +334,76 @@ class FaceStudentRepository
      * @param  list<float>  $descriptor
      * @return array{ready: int, matches: list<array{id: string, nis: string, nama: string, percent: int}>}
      */
-    public function faceApiReadyCount(): int
+    public function faceApiReadyCount(?string $unit = null): int
     {
-        return count($this->cachedFaceApiRows());
+        return count($this->cachedFaceApiRows($this->normalizeUnit($unit)));
+    }
+
+    /**
+     * Daftar unit (code01) dari siswa aktif.
+     *
+     * @return list<array{code: string, name: string, count: int}>
+     */
+    public function listUnits(): array
+    {
+        $cacheKey = 'facepay_units_v2_'.$this->connectionName();
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        // Query mentah + cache: query builder + MAX(TRIM) di tabel siswa sangat lambat.
+        $rows = DB::connection($this->connectionName())->select(
+            "SELECT code01, MAX(code02) AS code02, COUNT(*) AS c
+               FROM siswa
+              WHERE aktif = 1
+                AND code01 IS NOT NULL
+                AND code01 <> ''
+              GROUP BY code01
+              ORDER BY code01"
+        );
+
+        $out = [];
+        foreach ($rows as $row) {
+            $code = trim((string) ($row->code01 ?? ''));
+            if ($code === '') {
+                continue;
+            }
+            $name = trim((string) ($row->code02 ?? ''));
+            if ($name === '') {
+                $name = 'Unit '.$code;
+            }
+            $out[] = [
+                'code' => $code,
+                'name' => $name,
+                'count' => (int) ($row->c ?? 0),
+            ];
+        }
+
+        Cache::put($cacheKey, $out, 600);
+
+        return $out;
     }
 
     /**
      * Descriptor face-api yang sudah tersimpan. Tidak mengirim foto.
      *
-     * @return list<array{id: string, nis: string, nama: string, descriptor: list<float>}>
+     * @return list<array{id: string, nis: string, nama: string, unit: string, descriptor: list<float>}>
      */
-    public function listFaceApiDescriptors(): array
+    public function listFaceApiDescriptors(?string $unit = null): array
     {
-        $this->syncEmbeddingsWithPhotos();
+        // Jangan sync MD5 di sini: lambat dan membuat dropdown unit menggantung.
+        $this->ensureFaceApiColumn();
+        $this->clearDeletedFaceEmbeddings();
 
+        $unit = $this->normalizeUnit($unit);
         $out = [];
-        foreach ($this->cachedFaceApiRows() as $row) {
+        foreach ($this->cachedFaceApiRows($unit) as $row) {
             $out[] = [
                 'id' => $row['id'],
                 'nis' => $row['nis'],
                 'nama' => $row['nama'],
+                'unit' => $row['unit'],
                 'descriptor' => $row['descriptor'],
             ];
         }
@@ -352,31 +411,37 @@ class FaceStudentRepository
         return $out;
     }
 
-    public function countMissingFaceApi(): int
+    public function countMissingFaceApi(?string $unit = null): int
     {
         $this->ensureFaceApiColumn();
+        $unit = $this->normalizeUnit($unit);
 
-        return (int) DB::connection($this->connectionName())
+        $query = DB::connection($this->connectionName())
             ->table('siswa')
             ->where('aktif', 1)
             ->whereNotNull('foto_wajah')
             ->whereRaw('CHAR_LENGTH(foto_wajah) > 30')
-            ->where(function ($query) {
-                $query->whereNull('embedding_faceapi')->orWhere('embedding_faceapi', '');
-            })
-            ->count();
+            ->where(function ($q) {
+                $q->whereNull('embedding_faceapi')->orWhere('embedding_faceapi', '');
+            });
+        if ($unit !== null) {
+            $query->where('code01', $unit);
+        }
+
+        return (int) $query->count();
     }
 
     /**
      * Foto siswa yang belum punya descriptor face-api. Pendaftaran terbaru didahulukan.
      *
-     * @return array{total: int, data: list<array{id: string, nis: string, nama: string, fotoWajah: string}>}
+     * @return array{total: int, data: list<array{id: string, nis: string, nama: string, unit: string, fotoWajah: string}>}
      */
-    public function listMissingFaceApi(int $page, int $perPage): array
+    public function listMissingFaceApi(int $page, int $perPage, ?string $unit = null): array
     {
         $this->ensureFaceApiColumn();
         $perPage = max(1, min(4, $perPage));
         $page = max(1, $page);
+        $unit = $this->normalizeUnit($unit);
         $conn = DB::connection($this->connectionName());
         $base = $conn->table('siswa')
             ->where('aktif', 1)
@@ -385,12 +450,15 @@ class FaceStudentRepository
             ->where(function ($query) {
                 $query->whereNull('embedding_faceapi')->orWhere('embedding_faceapi', '');
             });
+        if ($unit !== null) {
+            $base->where('code01', $unit);
+        }
 
         $total = (int) (clone $base)->count();
         $rows = (clone $base)
             ->orderByDesc('id')
             ->forPage($page, $perPage)
-            ->get(['id', 'nis', 'nama', 'foto_wajah']);
+            ->get(['id', 'nis', 'nama', 'code01', 'foto_wajah']);
 
         $data = [];
         foreach ($rows as $row) {
@@ -398,6 +466,7 @@ class FaceStudentRepository
                 'id' => (string) ($row->id ?? ''),
                 'nis' => (string) ($row->nis ?? ''),
                 'nama' => (string) ($row->nama ?? ''),
+                'unit' => (string) ($row->code01 ?? ''),
                 'fotoWajah' => (string) ($row->foto_wajah ?? ''),
             ];
         }
@@ -405,10 +474,10 @@ class FaceStudentRepository
         return ['total' => $total, 'data' => $data];
     }
 
-    public function matchFaceApi(array $descriptor, int $limit = 4, int $minPercent = 25): array
+    public function matchFaceApi(array $descriptor, int $limit = 4, int $minPercent = 25, ?string $unit = null): array
     {
         $probe = $this->normalizeFaceApi($descriptor);
-        $rows = $this->cachedFaceApiRows();
+        $rows = $this->cachedFaceApiRows($this->normalizeUnit($unit));
         if ($probe === null) {
             return ['ready' => count($rows), 'matches' => []];
         }
@@ -453,18 +522,19 @@ class FaceStudentRepository
     }
 
     /**
-     * @return list<array{id: string, nis: string, nama: string, descriptor: list<float>}>
+     * @return list<array{id: string, nis: string, nama: string, unit: string, descriptor: list<float>}>
      */
-    private function cachedFaceApiRows(): array
+    private function cachedFaceApiRows(?string $unit = null): array
     {
         $this->ensureFaceApiColumn();
+        $unit = $this->normalizeUnit($unit);
 
-        $cached = Cache::get($this->faceApiCacheKey());
+        $cached = Cache::get($this->faceApiCacheKey($unit));
         if (is_array($cached)) {
             return $cached;
         }
 
-        $rows = DB::connection($this->connectionName())
+        $query = DB::connection($this->connectionName())
             ->table('siswa')
             ->where('aktif', 1)
             ->whereNotNull('embedding_faceapi')
@@ -472,8 +542,12 @@ class FaceStudentRepository
             ->whereNotNull('foto_wajah')
             ->whereRaw('CHAR_LENGTH(foto_wajah) > 30')
             ->orderBy('nama')
-            ->orderBy('nis')
-            ->get(['id', 'nis', 'nama', 'embedding_faceapi']);
+            ->orderBy('nis');
+        if ($unit !== null) {
+            $query->where('code01', $unit);
+        }
+
+        $rows = $query->get(['id', 'nis', 'nama', 'code01', 'embedding_faceapi']);
 
         $out = [];
         foreach ($rows as $row) {
@@ -486,18 +560,41 @@ class FaceStudentRepository
                 'id' => (string) ($row->id ?? ''),
                 'nis' => (string) ($row->nis ?? ''),
                 'nama' => (string) ($row->nama ?? ''),
+                'unit' => (string) ($row->code01 ?? ''),
                 'descriptor' => $descriptor,
             ];
         }
 
-        Cache::put($this->faceApiCacheKey(), $out, $out === [] ? 5 : 60);
+        Cache::put($this->faceApiCacheKey($unit), $out, $out === [] ? 5 : 60);
 
         return $out;
     }
 
-    private function faceApiCacheKey(): string
+    private function faceApiCacheKey(?string $unit = null): string
     {
-        return 'facepay_faceapi_rows_'.$this->connectionName();
+        return 'facepay_faceapi_rows_'.$this->connectionName().'_'.($unit ?? 'all');
+    }
+
+    private function forgetFaceApiCaches(): void
+    {
+        Cache::forget($this->faceApiCacheKey(null));
+        try {
+            foreach ($this->listUnits() as $unit) {
+                Cache::forget($this->faceApiCacheKey($unit['code']));
+            }
+        } catch (Throwable $e) {
+            // ignore: cache akan kedaluwarsa sendiri
+        }
+    }
+
+    private function normalizeUnit(?string $unit): ?string
+    {
+        $unit = trim((string) $unit);
+        if ($unit === '' || strcasecmp($unit, 'all') === 0) {
+            return null;
+        }
+
+        return $unit;
     }
 
     /**
@@ -548,6 +645,213 @@ class FaceStudentRepository
             ->whereNotNull('foto_wajah')
             ->whereRaw('CHAR_LENGTH(foto_wajah) > 30')
             ->count();
+    }
+
+    public function ensureAuthColumns(): void
+    {
+        $cacheKey = 'facepay_auth_cols_'.$this->connectionName();
+        if (Cache::get($cacheKey)) {
+            return;
+        }
+
+        $conn = DB::connection($this->connectionName());
+        foreach ([
+            'password' => 'VARCHAR(255) NULL',
+            'pin' => 'VARCHAR(255) NULL',
+        ] as $column => $definition) {
+            $has = $conn->selectOne(
+                "SELECT COUNT(*) AS c
+                   FROM information_schema.COLUMNS
+                  WHERE TABLE_SCHEMA = DATABASE()
+                    AND TABLE_NAME = 'siswa'
+                    AND COLUMN_NAME = ?",
+                [$column]
+            );
+            if ((int) ($has->c ?? 0) > 0) {
+                continue;
+            }
+            $conn->statement("ALTER TABLE siswa ADD COLUMN {$column} {$definition}");
+        }
+
+        Cache::put($cacheKey, 1, 3600);
+    }
+
+    /**
+     * @return array{id: string, nis: string, nama: string, password: ?string, pin: ?string}|null
+     */
+    public function findOrtuByNis(string $nis): ?array
+    {
+        $this->ensureAuthColumns();
+        $nis = trim($nis);
+        if ($nis === '') {
+            return null;
+        }
+
+        $row = DB::connection($this->connectionName())
+            ->table('siswa')
+            ->where('aktif', 1)
+            ->where('nis', $nis)
+            ->first(['id', 'nis', 'nama', 'password', 'pin']);
+
+        if (!$row) {
+            // Coba tanpa leading zero / digits only match
+            $digits = preg_replace('/\D/', '', $nis) ?? '';
+            if ($digits !== '' && $digits !== $nis) {
+                $row = DB::connection($this->connectionName())
+                    ->table('siswa')
+                    ->where('aktif', 1)
+                    ->whereRaw("REPLACE(REPLACE(REPLACE(nis,' ',''),'-',''),'.','') = ?", [$digits])
+                    ->first(['id', 'nis', 'nama', 'password', 'pin']);
+            }
+        }
+
+        if (!$row) {
+            return null;
+        }
+
+        return [
+            'id' => (string) ($row->id ?? ''),
+            'nis' => (string) ($row->nis ?? ''),
+            'nama' => (string) ($row->nama ?? ''),
+            'password' => isset($row->password) ? (string) $row->password : null,
+            'pin' => isset($row->pin) ? (string) $row->pin : null,
+        ];
+    }
+
+    /**
+     * @return array{ok: bool, siswa?: array{id: string, nis: string, nama: string}, error?: string, must_set_password?: bool}
+     */
+    public function attemptOrtuLogin(string $nis, string $password): array
+    {
+        $siswa = $this->findOrtuByNis($nis);
+        if (!$siswa) {
+            return ['ok' => false, 'error' => 'NIS tidak ditemukan atau siswa tidak aktif.'];
+        }
+
+        $stored = trim((string) ($siswa['password'] ?? ''));
+        $ok = false;
+        if ($stored === '') {
+            // Password belum di-set: izinkan default (6 digit terakhir NIS).
+            $ok = hash_equals(FaceAuth::defaultPasswordFromNis($siswa['nis']), $password)
+                || hash_equals(trim($siswa['nis']), $password);
+        } else {
+            $ok = FaceAuth::verifyPassword($password, $stored);
+        }
+
+        if (!$ok) {
+            return ['ok' => false, 'error' => 'Password salah.'];
+        }
+
+        // Upgrade plain/md5 ke hash Laravel saat login berhasil.
+        if ($stored !== '' && !(str_starts_with($stored, '$2y$') || str_starts_with($stored, '$argon'))) {
+            $this->updateOrtuPassword($siswa['id'], $password);
+        }
+
+        return [
+            'ok' => true,
+            'must_set_password' => $stored === '',
+            'siswa' => [
+                'id' => $siswa['id'],
+                'nis' => $siswa['nis'],
+                'nama' => $siswa['nama'],
+            ],
+        ];
+    }
+
+    public function updateOrtuPassword(string $siswaId, string $newPassword): bool
+    {
+        $this->ensureAuthColumns();
+        $siswaId = trim($siswaId);
+        if ($siswaId === '' || strlen($newPassword) < 6) {
+            return false;
+        }
+
+        return DB::connection($this->connectionName())
+            ->table('siswa')
+            ->where('id', $siswaId)
+            ->update([
+                'password' => FaceAuth::hashPassword($newPassword),
+                'updated_at' => now(),
+            ]) >= 0;
+    }
+
+    public function updateOrtuPin(string $siswaId, string $newPin, ?string $currentPin = null): array
+    {
+        $this->ensureAuthColumns();
+        $siswaId = trim($siswaId);
+        $newPin = preg_replace('/\D/', '', $newPin) ?? '';
+        if ($siswaId === '' || strlen($newPin) !== 3) {
+            return ['ok' => false, 'error' => 'PIN harus 3 digit angka.'];
+        }
+
+        $row = DB::connection($this->connectionName())
+            ->table('siswa')
+            ->where('id', $siswaId)
+            ->first(['id', 'nis', 'pin']);
+        if (!$row) {
+            return ['ok' => false, 'error' => 'Siswa tidak ditemukan.'];
+        }
+
+        $stored = trim((string) ($row->pin ?? ''));
+        if ($stored !== '') {
+            if (!FaceAuth::verifyPin((string) $currentPin, $stored, (string) ($row->nis ?? ''))) {
+                return ['ok' => false, 'error' => 'PIN saat ini salah.'];
+            }
+        }
+
+        DB::connection($this->connectionName())
+            ->table('siswa')
+            ->where('id', $siswaId)
+            ->update([
+                'pin' => FaceAuth::hashPin($newPin),
+                'updated_at' => now(),
+            ]);
+
+        return ['ok' => true];
+    }
+
+    public function pinIsSet(string $siswaId): bool
+    {
+        $this->ensureAuthColumns();
+        $pin = DB::connection($this->connectionName())
+            ->table('siswa')
+            ->where('id', $siswaId)
+            ->value('pin');
+
+        return trim((string) $pin) !== '';
+    }
+
+    public function passwordIsSet(string $siswaId): bool
+    {
+        $this->ensureAuthColumns();
+        $password = DB::connection($this->connectionName())
+            ->table('siswa')
+            ->where('id', $siswaId)
+            ->value('password');
+
+        return trim((string) $password) !== '';
+    }
+
+    public function verifyFacePayPin(string $siswaIdOrNis, string $pin): bool
+    {
+        $this->ensureAuthColumns();
+        $key = trim($siswaIdOrNis);
+        $pin = preg_replace('/\D/', '', $pin) ?? '';
+        if ($key === '' || strlen($pin) !== 3) {
+            return false;
+        }
+
+        $row = DB::connection($this->connectionName())
+            ->table('siswa')
+            ->where(function ($q) use ($key) {
+                $q->where('id', $key)->orWhere('nis', $key);
+            })
+            ->first(['nis', 'pin']);
+        if (!$row) {
+            return false;
+        }
+
+        return FaceAuth::verifyPin($pin, isset($row->pin) ? (string) $row->pin : null, (string) ($row->nis ?? ''));
     }
 
     public function ping(): bool

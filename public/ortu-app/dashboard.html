@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#1f6b4a" />
+    <link rel="icon" href="https://face-raudhatuljannah.smartpayment.co.id/logo/logo.jpeg" type="image/jpeg" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="description" content="Dashboard ortu — Facepay Raudhatul Jannah" />
+    <title>Beranda — Portal Ortu Facepay Raudhatul Jannah</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,600;0,9..40,700&family=Fraunces:opsz,wght@9..144,500;9..144,700&display=swap"
+      rel="stylesheet"
+    />
+    <base href="/ortu-app/" />
+    <link rel="stylesheet" href="https://face-raudhatuljannah.smartpayment.co.id/admin/css/style.css?v=20260819b" />
+    <link rel="stylesheet" href="/ortu-app/css/ortu.css?v=20261201c" />
+    <link rel="stylesheet" href="https://face-raudhatuljannah.smartpayment.co.id/kantin/css/kantin.css" />
+  </head>
+  <body class="ortu-app" data-ortu-page="dashboard">
+    <div class="ortu-app__frame presensi-loading-host" id="ortu-dashboard-frame">
+      <header class="ortu-header">
+        <div class="ortu-header__brand">
+          <img class="ortu-header__logo" src="https://face-raudhatuljannah.smartpayment.co.id/logo/logo.jpeg" alt="" width="36" height="36" />
+          <div class="ortu-header__title">
+            <span>Facepay Raudhatul Jannah</span>
+            <span class="ortu-header__sub">Portal Ortu</span>
+          </div>
+        </div>
+        <button type="button" class="ortu-header__btn" id="ortu-logout">Keluar</button>
+      </header>
+
+      <main class="ortu-main">
+        <div id="ortu-identity-root"></div>
+
+        <div id="ortu-tab-content-beranda" class="ortu-tab-pane ortu-tab-pane--active">
+          <div id="ortu-beranda-root"></div>
+        </div>
+        <div id="ortu-tab-content-rekam" class="ortu-tab-pane">
+          <div id="ortu-rekam-root"></div>
+        </div>
+        <div id="ortu-tab-content-riwayat" class="ortu-tab-pane">
+          <div id="ortu-riwayat-root"></div>
+        </div>
+        <div id="ortu-tab-content-topup" class="ortu-tab-pane">
+          <div id="ortu-topup-root"></div>
+        </div>
+      </main>
+
+      <nav class="ortu-bottom-nav ortu-bottom-nav--4">
+        <button type="button" class="ortu-nav-btn ortu-nav-btn--active" id="ortu-btn-tab-beranda" data-target="beranda">
+          <span class="ortu-nav-icon" aria-hidden="true">🏠</span>
+          <span class="ortu-nav-label">Beranda</span>
+        </button>
+        <button type="button" class="ortu-nav-btn" id="ortu-btn-tab-rekam" data-target="rekam">
+          <span class="ortu-nav-icon" aria-hidden="true">📸</span>
+          <span class="ortu-nav-label">Rekam</span>
+        </button>
+        <button type="button" class="ortu-nav-btn" id="ortu-btn-tab-riwayat" data-target="riwayat">
+          <span class="ortu-nav-icon" aria-hidden="true">🛍️</span>
+          <span class="ortu-nav-label">Belanja</span>
+        </button>
+        <button type="button" class="ortu-nav-btn" id="ortu-btn-tab-topup" data-target="topup">
+          <span class="ortu-nav-icon" aria-hidden="true">➕</span>
+          <span class="ortu-nav-label">Top-up</span>
+        </button>
+      </nav>
+    </div>
+
+    <div id="ortu-topup-modal" class="ortu-modal" hidden aria-hidden="true">
+      <div class="ortu-modal__backdrop" data-ortu-topup-close tabindex="-1"></div>
+      <div class="ortu-modal__panel" role="dialog" aria-modal="true" aria-labelledby="ortu-topup-modal-title">
+        <div class="ortu-modal__header">
+          <h3 id="ortu-topup-modal-title" class="ortu-modal__title">Top-up saldo QRIS</h3>
+          <button type="button" class="ortu-modal__close" data-ortu-topup-close aria-label="Tutup">×</button>
+        </div>
+        <div class="ortu-modal__body">
+          <div id="ortu-topup-step-form">
+            <p class="ortu-topup-hint">Masukkan nominal top-up (minimal Rp 1.000). Setelah itu QRIS akan ditampilkan untuk dibayar.</p>
+            <div class="ortu-field">
+              <label for="ortu-topup-amount">Nominal (Rp)</label>
+              <input id="ortu-topup-amount" type="number" inputmode="numeric" min="1000" step="1000" placeholder="Contoh: 50000" />
+            </div>
+            <p id="ortu-topup-form-error" class="ortu-alert" hidden role="alert"></p>
+            <button type="button" class="ortu-btn ortu-btn--primary" id="ortu-topup-submit">Buat QRIS</button>
+          </div>
+          <div id="ortu-topup-step-qr" hidden>
+            <p class="ortu-topup-hint">Scan QR berikut dengan e-wallet / m-banking. Status: <strong id="ortu-topup-qr-status">Menunggu bayar</strong></p>
+            <p id="ortu-topup-qr-expire" class="ortu-topup-expire" hidden></p>
+            <div class="ortu-topup-qr-wrap">
+              <canvas id="ortu-topup-qr-canvas" width="220" height="220"></canvas>
+            </div>
+            <dl class="ortu-topup-meta">
+              <div><dt>Nominal</dt><dd id="ortu-topup-qr-amount">—</dd></div>
+              <div><dt>VA</dt><dd id="ortu-topup-qr-vano">—</dd></div>
+            </dl>
+            <p id="ortu-topup-qr-error" class="ortu-alert" hidden role="alert"></p>
+            <p id="ortu-topup-qr-paid" class="ortu-topup-paid" hidden>✓ Pembayaran berhasil — saldo akan diperbarui.</p>
+            <div class="ortu-topup-qr-actions">
+              <button type="button" class="ortu-btn ortu-btn--primary" id="ortu-topup-check-status">Cek status</button>
+              <button type="button" class="ortu-btn ortu-btn--ghost" data-ortu-topup-close>Tutup</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      window.ORTU_LOCAL_API = "/api/ortu";
+      window.FACEPAY_ORIGIN = "https://face-raudhatuljannah.smartpayment.co.id";
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/qrious@4.0.2/dist/qrious.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+    <script src="https://face-raudhatuljannah.smartpayment.co.id/admin/api/config.js"></script>
+    <script>
+      (function () {
+        var origin = window.FACEPAY_ORIGIN || "https://face-raudhatuljannah.smartpayment.co.id";
+        window.PresensiApiConfig = window.PresensiApiConfig || {};
+        window.PresensiApiConfig.enabled = true;
+        window.PresensiApiConfig.appRoot = origin + "/admin";
+        window.PresensiApiConfig.baseUrl = origin + "/admin";
+      })();
+    </script>
+    <script src="https://face-raudhatuljannah.smartpayment.co.id/admin/js/rekam-service.js"></script>
+    <script src="https://face-raudhatuljannah.smartpayment.co.id/admin/js/face-index-cache.js?v=20261130c"></script>
+    <script src="/ortu-app/js/config.js"></script>
+    <script src="https://face-raudhatuljannah.smartpayment.co.id/admin/js/loading.js"></script>
+    <script src="https://face-raudhatuljannah.smartpayment.co.id/admin/js/presensi-camera.js?v=20261005c"></script>
+    <script src="/ortu-app/js/ortu-app.js?v=20261201c"></script>
+    <script src="/ortu-app/js/ortu-rekam.js?v=20261201c" defer></script>
+  </body>
+</html>

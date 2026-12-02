@@ -52,6 +52,15 @@ class PortalController extends Controller
 
     public function facepaySiswa(): RedirectResponse
     {
+        if (!Auth::check()) {
+            return redirect()->route('login');
+        }
+
+        $targetUrl = trim((string) (config('sso.modules.facepay_siswa.url') ?? ''));
+        if ($targetUrl !== '' && !$this->isExternalUrl($targetUrl)) {
+            return redirect($targetUrl);
+        }
+
         return $this->redirectExternalModule('facepay_siswa');
     }
 

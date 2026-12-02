@@ -17,3 +17,9 @@ use Illuminate\Support\Facades\Route;
 Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
     return $request->user();
 });
+
+Route::prefix('ortu')->group(function () {
+    Route::post('/status', [\App\Http\Controllers\Ortu\OrtuApiController::class, 'status']);
+    Route::post('/password', [\App\Http\Controllers\Ortu\OrtuApiController::class, 'updatePassword']);
+    Route::post('/pin', [\App\Http\Controllers\Ortu\OrtuApiController::class, 'updatePin']);
+});

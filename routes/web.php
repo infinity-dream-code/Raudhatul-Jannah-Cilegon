@@ -25,6 +25,20 @@ Route::middleware('auth')->group(function () {
     Route::get('/portal/switch', [\App\Http\Controllers\PortalController::class, 'switchModule'])->name('portal.switch');
 });
 
+Route::redirect('/ortu-app', '/ortu-app/', 301);
+
+Route::prefix('ortu')->name('ortu.')->group(function () {
+    Route::get('/login', [\App\Http\Controllers\Ortu\OrtuAuthController::class, 'showLogin'])->name('login');
+    Route::post('/login', [\App\Http\Controllers\Ortu\OrtuAuthController::class, 'login'])->name('login.submit');
+    Route::post('/logout', [\App\Http\Controllers\Ortu\OrtuAuthController::class, 'logout'])->name('logout');
+
+    Route::middleware('ortu.session')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Ortu\OrtuDashboardController::class, 'index'])->name('dashboard');
+        Route::post('/password', [\App\Http\Controllers\Ortu\OrtuDashboardController::class, 'updatePassword'])->name('password.update');
+        Route::post('/pin', [\App\Http\Controllers\Ortu\OrtuDashboardController::class, 'updatePin'])->name('pin.update');
+    });
+});
+
 Route::prefix("admin")
     ->name("admin.")
     ->middleware(["auth", "check.roles:admin"])

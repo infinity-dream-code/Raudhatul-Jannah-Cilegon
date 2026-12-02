@@ -28,9 +28,19 @@ class TapBelanjaController extends Controller
         $faceStatus = $faceRepo->pingStatus();
         $this->warmCashlessDb();
 
+        $faceUnits = [];
+        if ($faceStatus['ok']) {
+            try {
+                $faceUnits = $faceRepo->listUnits();
+            } catch (\Throwable $e) {
+                Log::warning('face units preload failed', ['message' => $e->getMessage()]);
+            }
+        }
+
         return view('cashless.admin.tap_belanja.index', [
             'title' => $this->title,
             'faceDbReady' => $faceStatus['ok'],
+            'faceUnits' => $faceUnits,
         ]);
     }
 
@@ -63,10 +73,11 @@ class TapBelanjaController extends Controller
         if ($request->boolean('missing')) {
             $page = max(1, (int) $request->query('page', 1));
             $perPage = max(1, min(4, (int) $request->query('per_page', 2)));
+            $unit = trim((string) $request->query('unit', ''));
 
             try {
                 @ini_set('memory_limit', '512M');
-                $result = $faceRepo->listMissingFaceApi($page, $perPage);
+                $result = $faceRepo->listMissingFaceApi($page, $perPage, $unit !== '' ? $unit : null);
 
                 return response()->json([
                     'ok' => true,
@@ -160,7 +171,8 @@ class TapBelanjaController extends Controller
         }
 
         try {
-            $result = $faceRepo->matchFaceApi($descriptor);
+            $unit = trim((string) $request->input('unit', ''));
+            $result = $faceRepo->matchFaceApi($descriptor, 4, 25, $unit !== '' ? $unit : null);
 
             return response()->json([
                 'ok' => true,
@@ -177,7 +189,7 @@ class TapBelanjaController extends Controller
         }
     }
 
-    public function faceDescriptorStatus(FaceStudentRepository $faceRepo): JsonResponse
+    public function faceDescriptorStatus(Request $request, FaceStudentRepository $faceRepo): JsonResponse
     {
         $faceStatus = $faceRepo->pingStatus();
         if (!$faceStatus['ok']) {
@@ -188,12 +200,29 @@ class TapBelanjaController extends Controller
         }
 
         try {
-            $rows = $faceRepo->listFaceApiDescriptors();
+            $unit = trim((string) $request->query('unit', ''));
+            $unitFilter = $unit !== '' ? $unit : null;
+            $units = $faceRepo->listUnits();
+
+            if ($request->boolean('units_only')) {
+                return response()->json([
+                    'ok' => true,
+                    'units' => $units,
+                    'unit' => $unitFilter,
+                    'ready' => 0,
+                    'missing' => 0,
+                    'data' => [],
+                ]);
+            }
+
+            $rows = $faceRepo->listFaceApiDescriptors($unitFilter);
 
             return response()->json([
                 'ok' => true,
                 'ready' => count($rows),
-                'missing' => $faceRepo->countMissingFaceApi(),
+                'missing' => $faceRepo->countMissingFaceApi($unitFilter),
+                'units' => $units,
+                'unit' => $unitFilter,
                 'data' => $rows,
             ]);
         } catch (\Throwable $e) {
@@ -272,14 +301,9 @@ class TapBelanjaController extends Controller
                 return response()->json(['ok' => false, 'error' => 'Siswa / kartu tidak ditemukan di cashless'], 422);
             }
 
+            // Snapshot sudah hitung saldo dari sccttran_cashless — jangan tunggu SP.
             $nama = $snap['nama'];
-            $saldo = $snap['saldo'];
-            if ($this->saldoFunctionAvailable()) {
-                $fromSp = $this->resolveSaldo($snap['tap_id'], $snap['cust_id'], $nama);
-                if ($fromSp !== $snap['saldo'] || $nama !== $snap['nama']) {
-                    $saldo = $fromSp;
-                }
-            }
+            $saldo = (int) $snap['saldo'];
 
             $batasan = $this->cachedBatasan();
             $limitHarian = (int) ($batasan->batas_belanja_hari ?? 0);
@@ -290,6 +314,8 @@ class TapBelanjaController extends Controller
                 'data' => [
                     'nokartu' => $nis,
                     'tap_id' => $snap['tap_id'],
+                    'nocust' => $snap['nocust'],
+                    'cust_id' => $snap['cust_id'],
                     'nama' => $nama,
                     'saldo' => $saldo,
                     'siswaId' => (string) $request->input('siswaId', ''),
@@ -309,7 +335,7 @@ class TapBelanjaController extends Controller
         }
     }
 
-    public function paymentByNis(Request $request, FaceKantinBelanjaLog $faceLog): JsonResponse
+    public function paymentByNis(Request $request, FaceKantinBelanjaLog $faceLog, FaceStudentRepository $faceRepo): JsonResponse
     {
         $validator = Validator::make(
             $request->all(),
@@ -321,6 +347,7 @@ class TapBelanjaController extends Controller
                 'namaSiswa' => ['nullable', 'string'],
                 'siswaId' => ['nullable', 'string'],
                 'keterangan' => ['nullable', 'string', 'max:50'],
+                'pin' => ['nullable', 'string', 'max:8'],
             ],
             ValidationMessage::messages(),
             ValidationMessage::attributes(),
@@ -340,50 +367,123 @@ class TapBelanjaController extends Controller
             return response()->json(['ok' => false, 'error' => 'NIS atau nominal tidak valid'], 422);
         }
 
-        $resolved = $this->resolveSiswaByNis($nis);
+        $pin = preg_replace('/\D/', '', (string) $request->input('pin', ''));
+        if (strlen((string) $pin) !== 3) {
+            return response()->json(['ok' => false, 'error' => 'PIN 3 digit wajib diisi'], 422);
+        }
+
+        $siswaId = trim((string) $request->input('siswaId', ''));
+        $pinOk = $faceRepo->verifyFacePayPin($siswaId !== '' ? $siswaId : $nis, (string) $pin);
+        if (!$pinOk) {
+            return response()->json(['ok' => false, 'error' => 'PIN salah'], 422);
+        }
+
+        // Satu query resolve + cek blokir (hindari lewat payment() yang resolve ulang).
+        $resolved = $this->resolveSiswaForFastPay($nis);
         if (!$resolved) {
             return response()->json(['ok' => false, 'error' => 'Siswa / kartu tidak ditemukan'], 422);
         }
+        if (!empty($resolved['blocked'])) {
+            $config = self::STATUS_MAP['unknown_or_blocked_card'];
 
-        $saldoSebelum = $request->has('saldoSebelum') ? (int) $request->input('saldoSebelum') : null;
-        $fakeRequest = new Request([
-            'tap_id' => $resolved['nocust'],
-            'belanja' => number_format($nominal, 0, '', '.'),
-            'keterangan' => (string) $request->input('keterangan', ''),
-        ]);
-        $fakeRequest->setLaravelSession($request->session());
-        $response = $this->payment($fakeRequest);
-        $payload = $response->getData(true);
+            return response()->json([
+                'ok' => false,
+                'error' => $config['message'],
+                'code' => $config['code'],
+            ], 422);
+        }
 
-        if (($payload['code'] ?? null) === 1000) {
+        $teller = trim((string) session('cashless_user.username', ''));
+        if ($teller === '') {
+            return response()->json(['ok' => false, 'error' => 'Sesi kantin tidak valid. Login ulang.'], 422);
+        }
+
+        try {
+            $rows = DB::connection('DATA_MYSQL')->select(
+                'SELECT VPSPaymentBUY2(?,?,?) AS result',
+                [$resolved['nocust'], (string) $nominal, $teller]
+            );
+            $raw = (string) ($rows[0]->result ?? 'error');
+            $statusKey = 'error';
+            $data = [];
+
+            if (str_contains($raw, '|')) {
+                $parts = explode('|', $raw);
+                $statusKey = strtolower(trim((string) ($parts[0] ?? 'error')));
+                if ($statusKey === 'ok') {
+                    $data = [
+                        'nama' => $parts[1] ?? $resolved['nama'],
+                        'sisa_saldo' => $parts[2] ?? null,
+                    ];
+                }
+            } else {
+                $statusKey = strtolower(trim($raw));
+            }
+
+            $config = self::STATUS_MAP[$statusKey] ?? [
+                'code' => 9999,
+                'message' => 'Pembayaran gagal',
+            ];
+
+            if (($config['code'] ?? null) !== 1000) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => $config['message'],
+                    'code' => $config['code'],
+                ], 422);
+            }
+
+            $keterangan = (string) $request->input('keterangan', '');
+            if (trim($keterangan) !== '') {
+                $this->applyKeteranganByCustId($resolved['cust_id'], $keterangan);
+            }
+
+            $payload = [
+                'status' => $statusKey,
+                'code' => $config['code'],
+                'message' => $config['message'],
+                'data' => $data,
+            ];
+            $saldoSebelum = $request->has('saldoSebelum') ? (int) $request->input('saldoSebelum') : null;
             $kantinUser = session('cashless_user', []);
-            $faceLog->save([
+            $namaSiswa = (string) ($data['nama'] ?? $request->input('namaSiswa') ?? $resolved['nama']);
+
+            // Log FACE tidak boleh menunda respon sukses ke kasir.
+            $logPayload = [
                 'siswaId' => (string) $request->input('siswaId', ''),
                 'nis' => $nis,
-                'namaSiswa' => (string) ($payload['data']['nama'] ?? $request->input('namaSiswa') ?? $resolved['nama']),
+                'namaSiswa' => $namaSiswa,
                 'nominal' => $nominal,
                 'saldoSebelum' => $saldoSebelum,
-                'saldoSesudah' => isset($payload['data']['sisa_saldo']) ? (int) $payload['data']['sisa_saldo'] : null,
+                'saldoSesudah' => isset($data['sisa_saldo']) ? (int) $data['sisa_saldo'] : null,
                 'namaKantin' => (string) ($kantinUser['username'] ?? ''),
                 'displayNameKantin' => (string) ($kantinUser['kantin'] ?? $kantinUser['username'] ?? ''),
                 'metode' => 'facepay_cashless',
                 'merchantStatus' => (string) ($payload['status'] ?? 'ok'),
                 'merchantRaw' => $payload,
-            ]);
+            ];
+            register_shutdown_function(static function () use ($faceLog, $logPayload): void {
+                try {
+                    $faceLog->save($logPayload);
+                } catch (\Throwable) {
+                    // ignore
+                }
+            });
 
             return response()->json([
                 'ok' => true,
-                'data' => $payload['data'] ?? [],
-                'message' => $payload['message'] ?? 'Transaksi berhasil',
-                'code' => $payload['code'] ?? 1000,
+                'data' => $data,
+                'message' => $config['message'],
+                'code' => $config['code'],
             ]);
-        }
+        } catch (\Throwable $e) {
+            Log::error('paymentByNis failed', ['nis' => $nis, 'error' => $e->getMessage()]);
 
-        return response()->json([
-            'ok' => false,
-            'error' => $payload['message'] ?? 'Pembayaran gagal',
-            'code' => $payload['code'] ?? 9999,
-        ], 422);
+            return response()->json([
+                'ok' => false,
+                'error' => 'Gagal memproses transaksi, silahkan coba lagi',
+            ], 422);
+        }
     }
 
     public function getSaldo(Request $request)
@@ -809,26 +909,67 @@ class TapBelanjaController extends Controller
      */
     private function resolveSiswaByNis(string $nis): ?array
     {
+        $fast = $this->resolveSiswaForFastPay($nis);
+        if (!$fast) {
+            return null;
+        }
+
+        return [
+            'tap_id' => $fast['tap_id'],
+            'nocust' => $fast['nocust'],
+            'cust_id' => $fast['cust_id'],
+            'nama' => $fast['nama'],
+        ];
+    }
+
+    /**
+     * Resolve siswa + status blokir dalam 1 query untuk jalur FacePay.
+     *
+     * @return array{tap_id: string, cust_id: string, nama: string, nocust: string, blocked: bool}|null
+     */
+    private function resolveSiswaForFastPay(string $nis): ?array
+    {
         $nis = trim($nis);
         if ($nis === '') {
             return null;
         }
 
-        $resolved = $this->resolveNocustForPayment($nis);
-        if (!$resolved) {
+        $rows = DB::connection('DATA_MYSQL')->select(
+            'SELECT TRIM(c.NOCUST) AS nocust,
+                    TRIM(c.CUSTID) AS cust_id,
+                    TRIM(c.NMCUST) AS nama,
+                    (SELECT TRIM(p.PID) FROM sm_pin p WHERE p.CUSTID = c.CUSTID ORDER BY p.PID LIMIT 1) AS pid,
+                    (SELECT 1 FROM sm_pin p2
+                      WHERE p2.CUSTID = c.CUSTID
+                        AND TRIM(COALESCE(p2.BLOKIR, \'0\')) = \'1\'
+                      LIMIT 1) AS blocked
+               FROM scctcust c
+              WHERE TRIM(CAST(c.STCUST AS CHAR)) = \'1\'
+                AND (
+                    TRIM(c.NOCUST) = ?
+                    OR EXISTS (SELECT 1 FROM sm_pin p3 WHERE p3.CUSTID = c.CUSTID AND p3.PID = ?)
+                )
+              LIMIT 1',
+            [$nis, $nis]
+        );
+
+        $row = $rows[0] ?? null;
+        if (!$row) {
             return null;
         }
 
-        $pid = DB::connection('DATA_MYSQL')
-            ->table('sm_pin')
-            ->where('CUSTID', $resolved['cust_id'])
-            ->value('PID');
+        $nocust = trim((string) ($row->nocust ?? ''));
+        $pid = trim((string) ($row->pid ?? ''));
+        if ($nocust === '') {
+            return null;
+        }
 
         return [
-            'tap_id' => $pid ? trim((string) $pid) : $resolved['nocust'],
-            'nocust' => $resolved['nocust'],
-            'cust_id' => $resolved['cust_id'],
-            'nama' => $resolved['nama'],
+            'tap_id' => $pid !== '' ? $pid : $nocust,
+            'nocust' => $nocust,
+            'cust_id' => trim((string) ($row->cust_id ?? '')),
+            'nama' => trim((string) ($row->nama ?? '')),
+            'blocked' => !empty($row->blocked),
         ];
     }
 
