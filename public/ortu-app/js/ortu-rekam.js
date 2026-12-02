@@ -1641,9 +1641,20 @@
         '</div>';
 
       var q = (query || "").trim();
-      var url = "../admin/api/riwayat-belanja.php?nis=" + encodeURIComponent(nisStr) + "&custid=" + encodeURIComponent(siswa.id || "") + "&search=" + encodeURIComponent(q);
+      var base =
+        window.OrtuApp && typeof window.OrtuApp.adminApi === "function"
+          ? window.OrtuApp.adminApi("riwayat-belanja.php")
+          : "https://face-raudhatuljannah.smartpayment.co.id/admin/api/riwayat-belanja.php";
+      var url =
+        base +
+        "?nis=" +
+        encodeURIComponent(nisStr) +
+        "&custid=" +
+        encodeURIComponent(siswa.id || "") +
+        "&search=" +
+        encodeURIComponent(q);
 
-      fetch(url)
+      fetch(url, { method: "GET", headers: { Accept: "application/json" } })
         .then(function (res) {
           if (!res.ok) throw new Error("HTTP " + res.status);
           return res.json();
