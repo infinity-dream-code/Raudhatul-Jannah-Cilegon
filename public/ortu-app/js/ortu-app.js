@@ -98,12 +98,12 @@
 
   function loginByNis(nis, password) {
     var n = normalizeNis(nis);
-    var pass = String(password || "");
+    var pass = String(password == null ? "" : password);
     if (!n) {
       return Promise.reject(new Error("NIS wajib diisi"));
     }
     if (!String(pass).trim()) {
-      return Promise.reject(new Error("Password wajib diisi"));
+      return Promise.reject(new Error("Password wajib diisi. Ketik ulang password di kolom Password."));
     }
     return requestJson("POST", localApi("login"), { nis: n, password: pass }).then(function (body) {
       var data = body && body.data;

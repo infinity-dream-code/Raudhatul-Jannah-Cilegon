@@ -1845,37 +1845,81 @@
     var errEl = document.getElementById("ortu-login-error");
     var submitBtn = document.getElementById("ortu-login-submit");
     var loginCard = document.getElementById("ortu-login-card");
+    var nisInput = document.getElementById("ortu-nis");
+    var passInput = document.getElementById("ortu-password");
+    var toggleBtn = document.getElementById("ortu-password-toggle");
+    // Chrome sering mengosongkan input password saat event submit.
+    // Simpan nilai di variabel terpisah supaya tidak hilang.
+    var capturedPassword = "";
 
-    form.addEventListener("submit", function (e) {
-      e.preventDefault();
-      var nisInput = document.getElementById("ortu-nis");
-      var passInput = document.getElementById("ortu-password");
-      var nis = nisInput ? nisInput.value : "";
-      var password = passInput ? passInput.value : "";
+    function capturePassword() {
+      if (!passInput) return;
+      capturedPassword = String(passInput.value || "");
+    }
+
+    if (passInput) {
+      passInput.value = "";
+      capturedPassword = "";
+      ["input", "change", "keyup", "paste", "blur"].forEach(function (evt) {
+        passInput.addEventListener(evt, capturePassword);
+      });
+    }
+
+    if (toggleBtn && passInput) {
+      toggleBtn.addEventListener("click", function () {
+        var show = passInput.type === "password";
+        passInput.type = show ? "text" : "password";
+        toggleBtn.textContent = show ? "Sembunyi" : "Lihat";
+        capturePassword();
+        passInput.focus();
+      });
+    }
+
+    // Ambil password SEBELUM submit (mousedown lebih dulu dari submit).
+    if (submitBtn) {
+      ["mousedown", "touchstart", "pointerdown", "click"].forEach(function (evt) {
+        submitBtn.addEventListener(evt, capturePassword, true);
+      });
+    }
+
+    function readLoginFields() {
+      capturePassword();
+      var nis = nisInput ? String(nisInput.value || "").trim().replace(/\s+/g, "") : "";
+      var password = capturedPassword || (passInput ? String(passInput.value || "") : "");
+      return { nis: nis, password: password };
+    }
+
+    function showLoginError(msg) {
+      if (!errEl) return;
+      errEl.hidden = false;
+      errEl.textContent = msg;
+    }
+
+    function doLogin(fields) {
       if (errEl) {
         errEl.hidden = true;
         errEl.textContent = "";
       }
-      if (!String(nis || "").trim() || !String(password || "")) {
-        if (errEl) {
-          errEl.hidden = false;
-          errEl.textContent = "NIS dan password wajib diisi.";
-        }
+      if (!fields.nis) {
+        showLoginError("NIS wajib diisi.");
+        if (nisInput) nisInput.focus();
+        return;
+      }
+      if (!fields.password) {
+        showLoginError("Password masih kosong. Ketik password lalu tekan Masuk.");
+        if (passInput) passInput.focus();
         return;
       }
       if (submitBtn) submitBtn.disabled = true;
       if (loginCard && window.PresensiLoading) {
         window.PresensiLoading.show(loginCard, "Memverifikasi akun…");
       }
-      window.OrtuApp.loginByNis(nis, password)
+      window.OrtuApp.loginByNis(fields.nis, fields.password)
         .then(function () {
           location.replace("dashboard.html");
         })
         .catch(function (err) {
-          if (errEl) {
-            errEl.hidden = false;
-            errEl.textContent = err && err.message ? err.message : "Login gagal";
-          }
+          showLoginError(err && err.message ? err.message : "Login gagal");
         })
         .finally(function () {
           if (submitBtn) submitBtn.disabled = false;
@@ -1883,6 +1927,11 @@
             window.PresensiLoading.hide(loginCard);
           }
         });
+    }
+
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      doLogin(readLoginFields());
     });
   }
 

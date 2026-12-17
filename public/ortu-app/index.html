@@ -15,7 +15,7 @@
       rel="stylesheet"
     />
     <base href="/ortu-app/" />
-    <link rel="stylesheet" href="/ortu-app/css/ortu.css?v=20261201c" />
+    <link rel="stylesheet" href="/ortu-app/css/ortu.css?v=20261217d" />
   </head>
   <body class="ortu-app ortu-app--login" data-ortu-page="login">
     <div class="ortu-app__frame">
@@ -40,7 +40,7 @@
 
         <div class="ortu-card ortu-card--login ortu-card--loading-host" id="ortu-login-card">
           <p id="ortu-login-error" class="ortu-alert" role="alert" hidden></p>
-          <form id="ortu-login-form" novalidate autocomplete="off">
+          <form id="ortu-login-form" novalidate autocomplete="on">
             <div class="ortu-field">
               <label for="ortu-nis">Nomor Induk Siswa (NIS)</label>
               <input id="ortu-nis" name="nis" type="text" inputmode="numeric" autocomplete="username" placeholder="Contoh: 1301154344" required />
@@ -48,8 +48,10 @@
             </div>
             <div class="ortu-field">
               <label for="ortu-password">Password</label>
-              <input id="ortu-password" name="password" type="password" autocomplete="current-password" placeholder="Password akun siswa" required />
-              <p class="ortu-field__hint">Sama dengan password login aplikasi (akun smuser).</p>
+              <div class="ortu-field__password">
+                <input id="ortu-password" name="password" type="password" autocomplete="new-password" placeholder="Ketik password akun siswa" required spellcheck="false" />
+                <button type="button" class="ortu-field__toggle" id="ortu-password-toggle" aria-label="Tampilkan password">Lihat</button>
+              </div>
             </div>
             <button type="submit" class="ortu-btn ortu-btn--primary" id="ortu-login-submit">Masuk</button>
           </form>
@@ -71,7 +73,7 @@
     </script>
     <script src="/ortu-app/js/config.js"></script>
     <script src="https://face-raudhatuljannah.smartpayment.co.id/admin/js/loading.js"></script>
-    <script src="/ortu-app/js/ortu-app.js?v=20261217b"></script>
-    <script src="/ortu-app/js/ortu-rekam.js?v=20261217a" defer></script>
+    <script src="/ortu-app/js/ortu-app.js?v=20261217e"></script>
+    <script src="/ortu-app/js/ortu-rekam.js?v=20261217d" defer></script>
   </body>
 </html>
