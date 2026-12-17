@@ -1848,21 +1848,20 @@
     var nisInput = document.getElementById("ortu-nis");
     var passInput = document.getElementById("ortu-password");
     var toggleBtn = document.getElementById("ortu-password-toggle");
-    var typedPassword = "";
+    // Chrome sering mengosongkan input password saat event submit.
+    // Simpan nilai di variabel terpisah supaya tidak hilang.
+    var capturedPassword = "";
 
-    // Buang "titik palsu" autofill Chrome agar user ketik password sungguhan.
+    function capturePassword() {
+      if (!passInput) return;
+      capturedPassword = String(passInput.value || "");
+    }
+
     if (passInput) {
       passInput.value = "";
-      passInput.setAttribute("readonly", "readonly");
-      var unlockPass = function () {
-        passInput.removeAttribute("readonly");
-      };
-      passInput.addEventListener("focus", unlockPass);
-      passInput.addEventListener("pointerdown", unlockPass);
-      ["input", "change", "keyup", "paste"].forEach(function (evt) {
-        passInput.addEventListener(evt, function () {
-          typedPassword = String(passInput.value || "");
-        });
+      capturedPassword = "";
+      ["input", "change", "keyup", "paste", "blur"].forEach(function (evt) {
+        passInput.addEventListener(evt, capturePassword);
       });
     }
 
@@ -1871,23 +1870,23 @@
         var show = passInput.type === "password";
         passInput.type = show ? "text" : "password";
         toggleBtn.textContent = show ? "Sembunyi" : "Lihat";
+        capturePassword();
         passInput.focus();
       });
     }
 
+    // Ambil password SEBELUM submit (mousedown lebih dulu dari submit).
+    if (submitBtn) {
+      ["mousedown", "touchstart", "pointerdown", "click"].forEach(function (evt) {
+        submitBtn.addEventListener(evt, capturePassword, true);
+      });
+    }
+
     function readLoginFields() {
-      var nis = nisInput ? String(nisInput.value || "") : "";
-      var password = passInput ? String(passInput.value || "") : "";
-      if (!password && typedPassword) password = typedPassword;
-      try {
-        var fd = new FormData(form);
-        if (!nis) nis = String(fd.get("nis") || "");
-        if (!password) password = String(fd.get("password") || "");
-      } catch (e) {}
-      return {
-        nis: nis.trim().replace(/\s+/g, ""),
-        password: password,
-      };
+      capturePassword();
+      var nis = nisInput ? String(nisInput.value || "").trim().replace(/\s+/g, "") : "";
+      var password = capturedPassword || (passInput ? String(passInput.value || "") : "");
+      return { nis: nis, password: password };
     }
 
     function showLoginError(msg) {
@@ -1907,13 +1906,8 @@
         return;
       }
       if (!fields.password) {
-        showLoginError("Password masih kosong. Klik kolom Password, ketik manual, lalu tekan Masuk.");
-        if (passInput) {
-          passInput.removeAttribute("readonly");
-          passInput.value = "";
-          typedPassword = "";
-          passInput.focus();
-        }
+        showLoginError("Password masih kosong. Ketik password lalu tekan Masuk.");
+        if (passInput) passInput.focus();
         return;
       }
       if (submitBtn) submitBtn.disabled = true;
@@ -1937,7 +1931,6 @@
 
     form.addEventListener("submit", function (e) {
       e.preventDefault();
-      if (passInput) passInput.removeAttribute("readonly");
       doLogin(readLoginFields());
     });
   }
