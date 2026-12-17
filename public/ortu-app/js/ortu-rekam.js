@@ -852,7 +852,7 @@
       '<section class="ortu-beranda">' +
       '<header class="ortu-beranda__head">' +
       "<h3>Keamanan akun</h3>" +
-      "<p>Atur password portal &amp; PIN potong saldo. Rekam wajah lewat tab Rekam.</p>" +
+      "<p>Ubah password akun siswa dan PIN potong saldo. Rekam wajah lewat tab Rekam.</p>" +
       "</header>" +
       '<div class="ortu-beranda__stack">' +
       '<article class="ortu-beranda__panel">' +
@@ -948,11 +948,11 @@
           var passWrap = root.querySelector("#ortu-pass-current-wrap");
           var passBadge = root.querySelector("#ortu-pass-badge");
           if (d.passwordSet) {
-            setBadge(passBadge, "Sudah diubah", "ok");
-            if (passHint) passHint.textContent = "Isi password lama, lalu masukkan password baru.";
+            setBadge(passBadge, "Aktif", "ok");
+            if (passHint) passHint.textContent = "Password akun siswa. Isi password lama, lalu masukkan password baru.";
           } else {
-            setBadge(passBadge, "Default", "warn");
-            if (passHint) passHint.textContent = "Default: 6 digit terakhir NIS. Segera ganti.";
+            setBadge(passBadge, "Belum ada", "warn");
+            if (passHint) passHint.textContent = "Akun belum punya password. Buat password baru minimal 6 karakter.";
           }
           if (passWrap) passWrap.hidden = !d.passwordSet;
           var pinHint = root.querySelector("#ortu-pin-hint");
@@ -1849,16 +1849,25 @@
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       var nisInput = document.getElementById("ortu-nis");
+      var passInput = document.getElementById("ortu-password");
       var nis = nisInput ? nisInput.value : "";
+      var password = passInput ? passInput.value : "";
       if (errEl) {
         errEl.hidden = true;
         errEl.textContent = "";
       }
+      if (!String(nis || "").trim() || !String(password || "")) {
+        if (errEl) {
+          errEl.hidden = false;
+          errEl.textContent = "NIS dan password wajib diisi.";
+        }
+        return;
+      }
       if (submitBtn) submitBtn.disabled = true;
       if (loginCard && window.PresensiLoading) {
-        window.PresensiLoading.show(loginCard, "Memverifikasi NIS…");
+        window.PresensiLoading.show(loginCard, "Memverifikasi akun…");
       }
-      window.OrtuApp.loginByNis(nis)
+      window.OrtuApp.loginByNis(nis, password)
         .then(function () {
           location.replace("dashboard.html");
         })

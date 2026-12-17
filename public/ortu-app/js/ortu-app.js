@@ -96,12 +96,18 @@
     } catch (e) {}
   }
 
-  function loginByNis(nis) {
+  function loginByNis(nis, password) {
     var n = normalizeNis(nis);
+    var pass = String(password || "");
     if (!n) {
       return Promise.reject(new Error("NIS wajib diisi"));
     }
-    return requestJson("POST", adminApi("ortu-siswa.php"), { nis: n, nim: n }).then(function (body) {
+    if (!pass) {
+      return Promise.reject(new Error("Password wajib diisi"));
+    }
+    return requestJson("POST", localApi("login"), { nis: n, password: pass }).then(function () {
+      return requestJson("POST", adminApi("ortu-siswa.php"), { nis: n, nim: n });
+    }).then(function (body) {
       var data = body && body.data;
       if (!data || !data.id) {
         throw new Error("Data siswa tidak valid");

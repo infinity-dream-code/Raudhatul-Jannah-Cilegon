@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Ortu;
 
 use App\Http\Controllers\Controller;
 use App\Support\FacePay\FaceStudentRepository;
+use App\Support\SmUserAuth;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -19,7 +20,7 @@ class OrtuAuthController extends Controller
         return view('ortu.login');
     }
 
-    public function login(Request $request, FaceStudentRepository $faceRepo): RedirectResponse
+    public function login(Request $request, FaceStudentRepository $faceRepo, SmUserAuth $auth): RedirectResponse
     {
         $data = $request->validate([
             'nis' => ['required', 'string', 'max:32'],
@@ -34,18 +35,24 @@ class OrtuAuthController extends Controller
                 ->with('ortu_error', 'Layanan FacePay sementara tidak tersedia.');
         }
 
-        $result = $faceRepo->attemptOrtuLogin(
-            trim((string) $data['nis']),
-            (string) $data['password']
-        );
-
+        $result = $auth->verify(trim((string) $data['nis']), (string) $data['password']);
         if (!($result['ok'] ?? false)) {
             return back()->withInput($request->only('nis'))
                 ->with('ortu_error', $result['error'] ?? 'Login gagal.');
         }
 
-        $request->session()->put('ortu_siswa', $result['siswa']);
-        $request->session()->put('ortu_must_set_password', (bool) ($result['must_set_password'] ?? false));
+        $siswa = $faceRepo->findOrtuByNis(trim((string) $data['nis']));
+        if (!$siswa) {
+            return back()->withInput($request->only('nis'))
+                ->with('ortu_error', 'Siswa tidak ditemukan atau tidak aktif.');
+        }
+
+        $request->session()->put('ortu_siswa', [
+            'id' => $siswa['id'],
+            'nis' => $siswa['nis'],
+            'nama' => $siswa['nama'],
+        ]);
+        $request->session()->put('ortu_must_set_password', false);
 
         return redirect()->route('ortu.dashboard');
     }

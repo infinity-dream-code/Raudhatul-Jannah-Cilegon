@@ -35,7 +35,7 @@
             <img src="https://face-raudhatuljannah.smartpayment.co.id/logo/logo.jpeg" alt="" width="56" height="56" />
           </div>
           <h1>Selamat datang</h1>
-          <p>Masuk dengan NIS siswa untuk cek saldo, ubah PIN/password, rekam foto wajah, dan lihat riwayat belanja.</p>
+          <p>Masuk dengan NIS dan password siswa untuk cek saldo, ubah PIN, rekam foto wajah, dan lihat riwayat belanja.</p>
         </section>
 
         <div class="ortu-card ortu-card--login ortu-card--loading-host" id="ortu-login-card">
@@ -45,6 +45,11 @@
               <label for="ortu-nis">Nomor Induk Siswa (NIS)</label>
               <input id="ortu-nis" name="nis" type="text" inputmode="numeric" autocomplete="username" placeholder="Contoh: 1301154344" required />
               <p class="ortu-field__hint">Gunakan NIS siswa yang terdaftar di sekolah.</p>
+            </div>
+            <div class="ortu-field">
+              <label for="ortu-password">Password</label>
+              <input id="ortu-password" name="password" type="password" autocomplete="current-password" placeholder="Password akun siswa" required />
+              <p class="ortu-field__hint">Sama dengan password login aplikasi (akun smuser).</p>
             </div>
             <button type="submit" class="ortu-btn ortu-btn--primary" id="ortu-login-submit">Masuk</button>
           </form>
@@ -66,7 +71,7 @@
     </script>
     <script src="/ortu-app/js/config.js"></script>
     <script src="https://face-raudhatuljannah.smartpayment.co.id/admin/js/loading.js"></script>
-    <script src="/ortu-app/js/ortu-app.js?v=20261201c"></script>
-    <script src="/ortu-app/js/ortu-rekam.js?v=20261201c" defer></script>
+    <script src="/ortu-app/js/ortu-app.js?v=20261217a"></script>
+    <script src="/ortu-app/js/ortu-rekam.js?v=20261217a" defer></script>
   </body>
 </html>

@@ -19,6 +19,7 @@ Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
 });
 
 Route::prefix('ortu')->group(function () {
+    Route::post('/login', [\App\Http\Controllers\Ortu\OrtuApiController::class, 'login']);
     Route::post('/status', [\App\Http\Controllers\Ortu\OrtuApiController::class, 'status']);
     Route::post('/password', [\App\Http\Controllers\Ortu\OrtuApiController::class, 'updatePassword']);
     Route::post('/pin', [\App\Http\Controllers\Ortu\OrtuApiController::class, 'updatePin']);

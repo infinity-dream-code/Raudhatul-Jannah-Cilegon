@@ -5,12 +5,38 @@ namespace App\Http\Controllers\Ortu;
 use App\Http\Controllers\Controller;
 use App\Support\FacePay\FaceAuth;
 use App\Support\FacePay\FaceStudentRepository;
+use App\Support\SmUserAuth;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class OrtuApiController extends Controller
 {
-    public function status(Request $request, FaceStudentRepository $faceRepo): JsonResponse
+    public function login(Request $request, SmUserAuth $auth): JsonResponse
+    {
+        $nis = trim((string) $request->input('nis', ''));
+        $password = (string) $request->input('password', '');
+        if ($nis === '' || $password === '') {
+            return response()->json(['ok' => false, 'error' => 'NIS dan password wajib diisi'], 422);
+        }
+
+        $result = $auth->verify($nis, $password);
+        if (!($result['ok'] ?? false)) {
+            return response()->json([
+                'ok' => false,
+                'error' => $result['error'] ?? 'NIS atau password salah.',
+            ], 422);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'data' => [
+                'nis' => $result['nis'] ?? $nis,
+                'nama' => $result['nama'] ?? '',
+            ],
+        ]);
+    }
+
+    public function status(Request $request, FaceStudentRepository $faceRepo, SmUserAuth $auth): JsonResponse
     {
         $siswa = $this->resolveSiswa($request, $faceRepo);
         if (!$siswa) {
@@ -24,13 +50,13 @@ class OrtuApiController extends Controller
                 'nis' => $siswa['nis'],
                 'nama' => $siswa['nama'],
                 'pinSet' => trim((string) ($siswa['pin'] ?? '')) !== '',
-                'passwordSet' => trim((string) ($siswa['password'] ?? '')) !== '',
+                'passwordSet' => $auth->hasPassword($siswa['nis']),
                 'defaultPinHint' => FaceAuth::defaultPinFromNis($siswa['nis']),
             ],
         ]);
     }
 
-    public function updatePassword(Request $request, FaceStudentRepository $faceRepo): JsonResponse
+    public function updatePassword(Request $request, FaceStudentRepository $faceRepo, SmUserAuth $auth): JsonResponse
     {
         $siswa = $this->resolveSiswa($request, $faceRepo);
         if (!$siswa) {
@@ -46,15 +72,14 @@ class OrtuApiController extends Controller
             return response()->json(['ok' => false, 'error' => 'Konfirmasi password tidak cocok'], 422);
         }
 
-        $stored = trim((string) ($siswa['password'] ?? ''));
-        if ($stored !== '') {
-            $current = (string) $request->input('current_password', $request->input('currentPassword', ''));
-            if (!FaceAuth::verifyPassword($current, $stored)) {
-                return response()->json(['ok' => false, 'error' => 'Password saat ini salah'], 422);
-            }
+        $result = $auth->changePassword(
+            $siswa['nis'],
+            (string) $request->input('current_password', $request->input('currentPassword', '')),
+            $newPassword
+        );
+        if (!($result['ok'] ?? false)) {
+            return response()->json(['ok' => false, 'error' => $result['error'] ?? 'Gagal ubah password'], 422);
         }
-
-        $faceRepo->updateOrtuPassword($siswa['id'], $newPassword);
 
         return response()->json(['ok' => true, 'message' => 'Password berhasil diubah']);
     }

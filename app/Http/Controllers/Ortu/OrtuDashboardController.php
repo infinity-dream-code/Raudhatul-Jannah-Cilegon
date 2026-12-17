@@ -5,32 +5,34 @@ namespace App\Http\Controllers\Ortu;
 use App\Http\Controllers\Controller;
 use App\Support\FacePay\FaceAuth;
 use App\Support\FacePay\FaceStudentRepository;
+use App\Support\SmUserAuth;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 class OrtuDashboardController extends Controller
 {
-    public function index(Request $request, FaceStudentRepository $faceRepo): View
+    public function index(Request $request, FaceStudentRepository $faceRepo, SmUserAuth $auth): View
     {
         $session = $request->session()->get('ortu_siswa', []);
         $siswaId = (string) ($session['id'] ?? '');
         $fresh = $faceRepo->findOrtuByNis((string) ($session['nis'] ?? ''));
+        $nis = (string) ($fresh['nis'] ?? $session['nis'] ?? '');
 
         return view('ortu.dashboard', [
             'siswa' => [
                 'id' => $siswaId,
-                'nis' => (string) ($fresh['nis'] ?? $session['nis'] ?? ''),
+                'nis' => $nis,
                 'nama' => (string) ($fresh['nama'] ?? $session['nama'] ?? 'Siswa'),
             ],
             'pinSet' => $siswaId !== '' ? $faceRepo->pinIsSet($siswaId) : false,
-            'passwordSet' => $siswaId !== '' ? $faceRepo->passwordIsSet($siswaId) : false,
+            'passwordSet' => $nis !== '' ? $auth->hasPassword($nis) : false,
             'mustSetPassword' => (bool) $request->session()->get('ortu_must_set_password', false),
             'defaultPinHint' => FaceAuth::defaultPinFromNis((string) ($fresh['nis'] ?? $session['nis'] ?? '')),
         ]);
     }
 
-    public function updatePassword(Request $request, FaceStudentRepository $faceRepo): RedirectResponse
+    public function updatePassword(Request $request, FaceStudentRepository $faceRepo, SmUserAuth $auth): RedirectResponse
     {
         $session = $request->session()->get('ortu_siswa', []);
         $siswaId = (string) ($session['id'] ?? '');
@@ -52,14 +54,15 @@ class OrtuDashboardController extends Controller
             return back()->with('ortu_error', 'Data siswa tidak ditemukan.');
         }
 
-        $stored = trim((string) ($fresh['password'] ?? ''));
-        if ($stored !== '') {
-            if (!FaceAuth::verifyPassword((string) ($data['current_password'] ?? ''), $stored)) {
-                return back()->with('ortu_error', 'Password saat ini salah.');
-            }
+        $changed = $auth->changePassword(
+            (string) ($fresh['nis'] ?? ''),
+            (string) ($data['current_password'] ?? ''),
+            (string) $data['password']
+        );
+        if (!($changed['ok'] ?? false)) {
+            return back()->with('ortu_error', $changed['error'] ?? 'Gagal ubah password.');
         }
 
-        $faceRepo->updateOrtuPassword($siswaId, (string) $data['password']);
         $request->session()->forget('ortu_must_set_password');
 
         return back()->with('ortu_success', 'Password berhasil diubah.');

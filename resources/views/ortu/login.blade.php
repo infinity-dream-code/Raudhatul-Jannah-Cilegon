@@ -98,7 +98,7 @@
 
         <button type="submit">Masuk</button>
         <p class="hint">
-            Password default (jika belum diubah): <strong>6 digit terakhir NIS</strong>.
+            Gunakan password akun siswa (sama dengan login aplikasi).
             PIN FacePay default: <strong>3 digit terakhir NIS</strong>.
         </p>
     </form>
