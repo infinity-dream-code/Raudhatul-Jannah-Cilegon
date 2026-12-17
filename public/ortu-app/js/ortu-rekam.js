@@ -1846,20 +1846,43 @@
     var submitBtn = document.getElementById("ortu-login-submit");
     var loginCard = document.getElementById("ortu-login-card");
 
-    form.addEventListener("submit", function (e) {
-      e.preventDefault();
+    function readLoginFields() {
       var nisInput = document.getElementById("ortu-nis");
       var passInput = document.getElementById("ortu-password");
-      var nis = nisInput ? nisInput.value : "";
-      var password = passInput ? passInput.value : "";
+      var fd = null;
+      try {
+        fd = new FormData(form);
+      } catch (e) {}
+      var nis = "";
+      var password = "";
+      if (fd) {
+        nis = String(fd.get("nis") || "");
+        password = String(fd.get("password") || "");
+      }
+      if (!nis && nisInput) nis = String(nisInput.value || "");
+      if (!password && passInput) password = String(passInput.value || "");
+      return {
+        nis: nis.trim().replace(/\s+/g, ""),
+        password: password,
+      };
+    }
+
+    function doLogin(fields) {
       if (errEl) {
         errEl.hidden = true;
         errEl.textContent = "";
       }
-      if (!String(nis || "").trim() || !String(password || "")) {
+      if (!fields.nis) {
         if (errEl) {
           errEl.hidden = false;
-          errEl.textContent = "NIS dan password wajib diisi.";
+          errEl.textContent = "NIS wajib diisi.";
+        }
+        return;
+      }
+      if (!fields.password) {
+        if (errEl) {
+          errEl.hidden = false;
+          errEl.textContent = "Password wajib diisi. Ketik ulang password (jangan andalkan autofill saja).";
         }
         return;
       }
@@ -1867,7 +1890,7 @@
       if (loginCard && window.PresensiLoading) {
         window.PresensiLoading.show(loginCard, "Memverifikasi akun…");
       }
-      window.OrtuApp.loginByNis(nis, password)
+      window.OrtuApp.loginByNis(fields.nis, fields.password)
         .then(function () {
           location.replace("dashboard.html");
         })
@@ -1883,6 +1906,24 @@
             window.PresensiLoading.hide(loginCard);
           }
         });
+    }
+
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      // Chrome kadang menampilkan titik password autofill sebelum .value terisi.
+      var fields = readLoginFields();
+      if (fields.nis && !fields.password) {
+        var passInput = document.getElementById("ortu-password");
+        if (passInput) {
+          passInput.focus();
+          passInput.blur();
+        }
+        window.setTimeout(function () {
+          doLogin(readLoginFields());
+        }, 80);
+        return;
+      }
+      doLogin(fields);
     });
   }
 
