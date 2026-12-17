@@ -106,7 +106,12 @@
       return Promise.reject(new Error("Password wajib diisi. Ketik ulang password di kolom Password."));
     }
     return requestJson("POST", localApi("login"), { nis: n, password: pass }).then(function () {
-      return requestJson("POST", adminApi("ortu-siswa.php"), { nis: n, nim: n });
+      // ortu-siswa.php di FacePay juga wajib password — jangan kirim NIS saja.
+      return requestJson("POST", adminApi("ortu-siswa.php"), {
+        nis: n,
+        nim: n,
+        password: pass,
+      });
     }).then(function (body) {
       var data = body && body.data;
       if (!data || !data.id) {
