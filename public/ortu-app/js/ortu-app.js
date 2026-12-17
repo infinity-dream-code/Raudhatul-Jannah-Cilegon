@@ -102,12 +102,10 @@
     if (!n) {
       return Promise.reject(new Error("NIS wajib diisi"));
     }
-    if (!pass) {
+    if (!String(pass).trim()) {
       return Promise.reject(new Error("Password wajib diisi"));
     }
-    return requestJson("POST", localApi("login"), { nis: n, password: pass }).then(function () {
-      return requestJson("POST", adminApi("ortu-siswa.php"), { nis: n, nim: n });
-    }).then(function (body) {
+    return requestJson("POST", localApi("login"), { nis: n, password: pass }).then(function (body) {
       var data = body && body.data;
       if (!data || !data.id) {
         throw new Error("Data siswa tidak valid");
@@ -129,17 +127,7 @@
         return data;
       });
     }
-    return requestJson("POST", adminApi("ortu-siswa.php"), {
-      nis: normalizeNis(cur.nis),
-      nim: normalizeNis(cur.nis),
-    }).then(function (body) {
-      var data = body && body.data;
-      if (!data || !data.id) {
-        throw new Error("Data siswa tidak valid");
-      }
-      saveSession(data);
-      return data;
-    });
+    return Promise.resolve(cur);
   }
 
   /** InquirySALDO via admin/api/saldo-inquiry.php (NOKARTU = NIS). */

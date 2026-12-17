@@ -11,7 +11,7 @@ use Illuminate\Http\Request;
 
 class OrtuApiController extends Controller
 {
-    public function login(Request $request, SmUserAuth $auth): JsonResponse
+    public function login(Request $request, SmUserAuth $auth, FaceStudentRepository $faceRepo): JsonResponse
     {
         $nis = trim((string) $request->input('nis', ''));
         $password = (string) $request->input('password', '');
@@ -27,11 +27,27 @@ class OrtuApiController extends Controller
             ], 422);
         }
 
+        if (!$faceRepo->ping()) {
+            return response()->json([
+                'ok' => false,
+                'error' => 'Data siswa FacePay tidak tersedia.',
+            ], 503);
+        }
+
+        $siswa = $faceRepo->findOrtuByNis($result['nis'] ?? $nis);
+        if (!$siswa || ($siswa['id'] ?? '') === '') {
+            return response()->json([
+                'ok' => false,
+                'error' => 'Siswa tidak ditemukan atau tidak aktif.',
+            ], 404);
+        }
+
         return response()->json([
             'ok' => true,
             'data' => [
-                'nis' => $result['nis'] ?? $nis,
-                'nama' => $result['nama'] ?? '',
+                'id' => $siswa['id'],
+                'nis' => $siswa['nis'],
+                'nama' => $siswa['nama'] !== '' ? $siswa['nama'] : (string) ($result['nama'] ?? ''),
             ],
         ]);
     }
