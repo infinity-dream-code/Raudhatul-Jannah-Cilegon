@@ -1845,26 +1845,55 @@
     var errEl = document.getElementById("ortu-login-error");
     var submitBtn = document.getElementById("ortu-login-submit");
     var loginCard = document.getElementById("ortu-login-card");
+    var nisInput = document.getElementById("ortu-nis");
+    var passInput = document.getElementById("ortu-password");
+    var toggleBtn = document.getElementById("ortu-password-toggle");
+    var typedPassword = "";
+
+    // Buang "titik palsu" autofill Chrome agar user ketik password sungguhan.
+    if (passInput) {
+      passInput.value = "";
+      passInput.setAttribute("readonly", "readonly");
+      var unlockPass = function () {
+        passInput.removeAttribute("readonly");
+      };
+      passInput.addEventListener("focus", unlockPass);
+      passInput.addEventListener("pointerdown", unlockPass);
+      ["input", "change", "keyup", "paste"].forEach(function (evt) {
+        passInput.addEventListener(evt, function () {
+          typedPassword = String(passInput.value || "");
+        });
+      });
+    }
+
+    if (toggleBtn && passInput) {
+      toggleBtn.addEventListener("click", function () {
+        var show = passInput.type === "password";
+        passInput.type = show ? "text" : "password";
+        toggleBtn.textContent = show ? "Sembunyi" : "Lihat";
+        passInput.focus();
+      });
+    }
 
     function readLoginFields() {
-      var nisInput = document.getElementById("ortu-nis");
-      var passInput = document.getElementById("ortu-password");
-      var fd = null;
+      var nis = nisInput ? String(nisInput.value || "") : "";
+      var password = passInput ? String(passInput.value || "") : "";
+      if (!password && typedPassword) password = typedPassword;
       try {
-        fd = new FormData(form);
+        var fd = new FormData(form);
+        if (!nis) nis = String(fd.get("nis") || "");
+        if (!password) password = String(fd.get("password") || "");
       } catch (e) {}
-      var nis = "";
-      var password = "";
-      if (fd) {
-        nis = String(fd.get("nis") || "");
-        password = String(fd.get("password") || "");
-      }
-      if (!nis && nisInput) nis = String(nisInput.value || "");
-      if (!password && passInput) password = String(passInput.value || "");
       return {
         nis: nis.trim().replace(/\s+/g, ""),
         password: password,
       };
+    }
+
+    function showLoginError(msg) {
+      if (!errEl) return;
+      errEl.hidden = false;
+      errEl.textContent = msg;
     }
 
     function doLogin(fields) {
@@ -1873,16 +1902,17 @@
         errEl.textContent = "";
       }
       if (!fields.nis) {
-        if (errEl) {
-          errEl.hidden = false;
-          errEl.textContent = "NIS wajib diisi.";
-        }
+        showLoginError("NIS wajib diisi.");
+        if (nisInput) nisInput.focus();
         return;
       }
       if (!fields.password) {
-        if (errEl) {
-          errEl.hidden = false;
-          errEl.textContent = "Password wajib diisi. Ketik ulang password (jangan andalkan autofill saja).";
+        showLoginError("Password masih kosong. Klik kolom Password, ketik manual, lalu tekan Masuk.");
+        if (passInput) {
+          passInput.removeAttribute("readonly");
+          passInput.value = "";
+          typedPassword = "";
+          passInput.focus();
         }
         return;
       }
@@ -1895,10 +1925,7 @@
           location.replace("dashboard.html");
         })
         .catch(function (err) {
-          if (errEl) {
-            errEl.hidden = false;
-            errEl.textContent = err && err.message ? err.message : "Login gagal";
-          }
+          showLoginError(err && err.message ? err.message : "Login gagal");
         })
         .finally(function () {
           if (submitBtn) submitBtn.disabled = false;
@@ -1910,20 +1937,8 @@
 
     form.addEventListener("submit", function (e) {
       e.preventDefault();
-      // Chrome kadang menampilkan titik password autofill sebelum .value terisi.
-      var fields = readLoginFields();
-      if (fields.nis && !fields.password) {
-        var passInput = document.getElementById("ortu-password");
-        if (passInput) {
-          passInput.focus();
-          passInput.blur();
-        }
-        window.setTimeout(function () {
-          doLogin(readLoginFields());
-        }, 80);
-        return;
-      }
-      doLogin(fields);
+      if (passInput) passInput.removeAttribute("readonly");
+      doLogin(readLoginFields());
     });
   }
 
